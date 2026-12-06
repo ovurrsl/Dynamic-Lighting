@@ -15,7 +15,16 @@ import type { NextConfig } from 'next'
  * what the host's framework detection looks for. That is the structural reason
  * this app is a single root-level Next project and not a workspace.
  */
+const SECURITY_HEADERS = [
+  { key: 'X-Content-Type-Options', value: 'nosniff' },
+  { key: 'X-Frame-Options', value: 'DENY' },
+  { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' }
+]
+
 const nextConfig: NextConfig = {
+  poweredByHeader: false,
+  experimental: { turbopackPluginRuntimeStrategy: 'workerThreads' },
+
   // Fail the build on a type error rather than shipping it. This is the default,
   // stated explicitly because turning it off is a common shortcut and this is a
   // licensing service.
@@ -26,7 +35,15 @@ const nextConfig: NextConfig = {
   async headers () {
     return [
       {
+        source: '/:path*',
+        headers: SECURITY_HEADERS
+      },
+      {
         source: '/v1/licence/:path*',
+        headers: [{ key: 'cache-control', value: 'no-store, max-age=0' }]
+      },
+      {
+        source: '/v1/presets/:path*',
         headers: [{ key: 'cache-control', value: 'no-store, max-age=0' }]
       },
       {

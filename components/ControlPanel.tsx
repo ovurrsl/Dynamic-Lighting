@@ -46,6 +46,7 @@ import type { ColorControlMode, SolidColorCommand } from '#lib/extension/message
 import { sendColorCommand } from '#lib/extension-client'
 import { clamp01 } from '#lib/light'
 import { frameAspect } from '#lib/preview'
+import { buildSolidAfxFrame, createDirectSerialLink, type DirectSerialSnapshot } from '#lib/web-serial'
 
 const PRESET_COLORS = [
   '#ef4444', '#f97316', '#eab308', '#22c55e',
@@ -108,10 +109,12 @@ function StripPreview ({ config, color, brightness }: { config: EngineConfig, co
 
 function StatusBadge ({
   deviceStatus,
+  directSerial,
   activeMode,
   isEnabled
 }: {
   deviceStatus: DeviceStatusSnapshot | null
+  directSerial: DirectSerialSnapshot
   activeMode: Exclude<ColorControlMode, 'off'>
   isEnabled: boolean
 }) {
@@ -124,6 +127,13 @@ function StatusBadge ({
   }
 
   if (!deviceStatus.probe.available) {
+    if (directSerial.connected) {
+      return (
+        <Chip color="success" size="sm" variant="soft">
+          <Chip.Label>{`USB Bağlı · ${directSerial.portLabel ?? 'Arduino'}`}</Chip.Label>
+        </Chip>
+      )
+    }
     return (
       <Chip color="warning" size="sm" variant="soft">
         <Chip.Label>Eklenti bağlı değil</Chip.Label>
@@ -211,14 +221,24 @@ export function ControlPanel ({
   const [activeMode, setActiveMode] = useState<Exclude<ColorControlMode, 'off'>>('capture')
   const [colorSyncNote, setColorSyncNote] = useState<{ tone: 'muted' | 'danger'; text: string } | null>(null)
   const [deviceStatus, setDeviceStatus] = useState<DeviceStatusSnapshot | null>(null)
+  const directSerialLink = useMemo(() => createDirectSerialLink(), [])
+  const [directSerial, setDirectSerial] = useState<DirectSerialSnapshot>(() => directSerialLink.snapshot())
 
   const mountedRef = useRef(true)
   const colorSeqRef = useRef(0)
 
   useEffect(() => {
     mountedRef.current = true
-    return () => { mountedRef.current = false }
-  }, [])
+    const unsubscribe = directSerialLink.subscribe((snap) => {
+      if (mountedRef.current) setDirectSerial(snap)
+    })
+    void directSerialLink.refreshPaired()
+    return () => {
+      mountedRef.current = false
+      unsubscribe()
+      void directSerialLink.disconnect()
+    }
+  }, [directSerialLink])
 
   /**
    * The layout in force, as the layout card reports it: from the extension if it
@@ -256,9 +276,23 @@ export function ControlPanel ({
 
     const reason = reply.error ?? 'eklenti yanıt vermedi'
     if (isExtensionAbsentError(reason)) {
+      if (directSerialLink.snapshot().connected) {
+        const linear: [number, number, number] = command.mode === 'off'
+          ? [0, 0, 0]
+          : (command.linear ?? [0, 0, 0])
+        const frame = buildSolidAfxFrame(config, linear)
+        const sent = directSerialLink.sendFrame(frame)
+        setColorSyncNote({
+          tone: sent ? 'muted' : 'danger',
+          text: sent
+            ? (command.mode === 'off' ? 'Aydınlatma USB üzerinden kapatıldı.' : 'Sabit renk doğrudan USB üzerinden gönderildi.')
+            : 'USB portu şu an meşgul, kare atlandı.'
+        })
+        return
+      }
       setColorSyncNote({
         tone: 'muted',
-        text: 'Eklenti bağlı değil — renk yalnızca önizlemede gösteriliyor.'
+        text: 'Eklenti veya USB bağlı değil — renk yalnızca önizlemede gösteriliyor.'
       })
       return
     }
@@ -267,7 +301,7 @@ export function ControlPanel ({
       tone: 'danger',
       text: `Eklenti komutu kabul etmedi: ${reason}`
     })
-  }, [])
+  }, [config, directSerialLink])
 
   const commitSolid = useCallback((nextColor: Color, nextBrightness: number) => {
     setActiveMode('solid')
@@ -440,7 +474,7 @@ export function ControlPanel ({
               )}
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <StatusBadge activeMode={activeMode} deviceStatus={deviceStatus} isEnabled={isEnabled} />
+          <StatusBadge activeMode={activeMode} deviceStatus={deviceStatus} directSerial={directSerial} isEnabled={isEnabled} />
           <Switch isSelected={isEnabled} size="md" onChange={handleTogglePower}>
             <Switch.Content>
               <Switch.Control>
@@ -710,7 +744,24 @@ export function ControlPanel ({
           onDraftConfig={setDraftConfig}
         />
 
-        <DeviceCard onStatusChange={setDeviceStatus} />
+        <DeviceCard
+          directSerial={directSerial}
+          onConnectSerial={(requestNew = true) => {
+            void directSerialLink.connect(requestNew).then((ok) => {
+              if (ok && isEnabled && activeMode === 'solid') {
+                const frame = buildSolidAfxFrame(config, toLinearTuple(color, brightness))
+                directSerialLink.sendFrame(frame)
+              }
+            })
+          }}
+          onDisconnectSerial={() => {
+            if (directSerialLink.snapshot().connected) {
+              directSerialLink.sendFrame(buildSolidAfxFrame(config, [0, 0, 0]))
+            }
+            void directSerialLink.disconnect()
+          }}
+          onStatusChange={setDeviceStatus}
+        />
       </main>
     </div>
   )

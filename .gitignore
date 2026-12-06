@@ -40,3 +40,5 @@ extension/dist/
 
 # Scratch tests written while probing a module by hand; never part of the suite that ships.
 test/_probe*
+# heroui-agents-md
+.heroui-docs/

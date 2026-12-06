@@ -299,6 +299,9 @@ async function connectSerial (): Promise<void> {
         try { await next.close() } catch { /* ignore */ }
         return
       }
+      // Assert DTR so native USB CDC boards (e.g. Arduino Nano R4 / ESP32-S3)
+      // accept serial writes immediately on Windows.
+      try { await next.setSignals({ dataTerminalReady: true }) } catch { /* optional */ }
       const w = next.writable?.getWriter()
       if (w === undefined) {
         try { await next.close() } catch { /* ignore */ }

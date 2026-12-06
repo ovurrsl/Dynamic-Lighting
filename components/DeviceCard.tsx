@@ -5,6 +5,7 @@ import { Alert, Button, Card, Surface } from '@heroui/react'
 
 import { fetchStatus, probeExtension, stopEngine, type ExtensionProbe } from '#lib/extension-client'
 import type { EngineState, EngineStats } from '#lib/extension/messages'
+import type { DirectSerialSnapshot } from '#lib/web-serial'
 
 const STATE_LABEL: Record<EngineState, string> = {
   idle: 'Beklemede',
@@ -38,9 +39,15 @@ export interface DeviceStatusSnapshot {
  * is shown as missing.
  */
 export function DeviceCard ({
-  onStatusChange
+  onStatusChange,
+  directSerial,
+  onConnectSerial,
+  onDisconnectSerial
 }: {
   onStatusChange?: (status: DeviceStatusSnapshot) => void
+  directSerial?: DirectSerialSnapshot
+  onConnectSerial?: (requestNew?: boolean) => void
+  onDisconnectSerial?: () => void
 } = {}) {
   const [probe, setProbe] = useState<ExtensionProbe | null>(null)
   const [stats, setStats] = useState<EngineStats | null>(null)
@@ -257,6 +264,84 @@ export function DeviceCard ({
               DRM korumalı içerik (Netflix, Prime, Disney+) yakalamada siyah gelir; bu bir tarayıcı sınırıdır.
             </p>
           </>
+        )}
+
+        {directSerial !== undefined && (
+          <Surface className="flex flex-col gap-3 rounded-xl border border-border/60 p-4" variant="secondary">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-medium">Doğrudan USB (Web Serial)</h3>
+                <p className="text-xs text-muted">
+                  Eklenti yüklü olmasa da Arduino Nano R4 veya ESP32 kartını doğrudan bu sayfadan bağlayıp renk gönderebilirsiniz.
+                </p>
+              </div>
+              {directSerial.connected
+                ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onPress={() => onDisconnectSerial?.()}
+                  >
+                    Bağlantıyı kes
+                  </Button>
+                  )
+                : (
+                  <Button
+                    isDisabled={!directSerial.supported}
+                    isPending={directSerial.connecting}
+                    size="sm"
+                    variant="primary"
+                    onPress={() => onConnectSerial?.(true)}
+                  >
+                    Arduino Bağla (USB)
+                  </Button>
+                  )}
+            </div>
+
+            {!directSerial.supported && (
+              <p className="text-xs text-warning">
+                Bu tarayıcı Web Serial API desteklemiyor. USB bağlantısı için masaüstü Chrome veya Edge kullanın.
+              </p>
+            )}
+
+            {directSerial.supported && directSerial.connected && directSerial.portLabel !== null && (
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="rounded-full bg-success/15 px-2.5 py-0.5 text-success">
+                  Bağlı: {directSerial.portLabel} · 921600 baud
+                </span>
+                <span className="text-muted">Renk ve parlaklık değişiklikleri doğrudan USB üzerinden gönderilir.</span>
+              </div>
+            )}
+
+            {directSerial.supported && !directSerial.connected && directSerial.pairedLabels.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="text-muted">Eşleştirilmiş port: {directSerial.pairedLabels.join(', ')}</span>
+                <Button
+                  isPending={directSerial.connecting}
+                  size="sm"
+                  variant="secondary"
+                  onPress={() => onConnectSerial?.(false)}
+                >
+                  Kayıtlı porta bağlan
+                </Button>
+              </div>
+            )}
+
+            {directSerial.error !== null && (
+              <Alert role="alert" status="danger">
+                <Alert.Indicator />
+                <Alert.Content>
+                  <Alert.Title>USB bağlantı hatası</Alert.Title>
+                  <Alert.Description>{directSerial.error}</Alert.Description>
+                </Alert.Content>
+              </Alert>
+            )}
+
+            <p className="text-xs text-muted">
+              İpucu: Arduino IDE Seri Port İzleyicisi açıksa portu meşgul eder ve tarayıcıya erişim izni vermez.
+              Ekran yakalama (120 FPS ambilight) için Chrome&apos;da <code>extension/dist</code> klasörünü yeniden yükleyin.
+            </p>
+          </Surface>
         )}
       </Card.Content>
     </Card>

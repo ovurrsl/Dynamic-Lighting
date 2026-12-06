@@ -159,14 +159,31 @@ void (async () => {
     }
   }
 
+  let serialSummary = 'Eşleştirilmiş port yok'
+  if ('serial' in navigator) {
+    try {
+      const ports = await navigator.serial.getPorts()
+      const firstPort = ports[0]
+      if (firstPort !== undefined) {
+        const first = firstPort.getInfo()
+        const vid = first.usbVendorId?.toString(16).padStart(4, '0') ?? '?'
+        const pid = first.usbProductId?.toString(16).padStart(4, '0') ?? '?'
+        const vendor = first.usbVendorId === 0x2341 ? 'Arduino ' : ''
+        serialSummary = `Port: ${vendor}${vid}:${pid}`
+      }
+    } catch {
+      serialSummary = 'Port okunamadı'
+    }
+  }
+
   try {
     const response = await sendMessage({ type: 'ambiflux/ping', target: 'sw' })
     if (isMessage(response) && response.type === 'ambiflux/pong') {
-      say(`Motor: ${response.engine} · v${response.version}`)
+      say(`Motor: ${response.engine} · v${response.version}\n${serialSummary}`)
     } else {
-      say('Motor yanıtı beklenmedik.')
+      say(`Motor yanıtı beklenmedik.\n${serialSummary}`)
     }
   } catch (error) {
-    say(`Motor erişilemiyor: ${formatError(error)}`)
+    say(`Motor erişilemiyor: ${formatError(error)}\n${serialSummary}`)
   }
 })()

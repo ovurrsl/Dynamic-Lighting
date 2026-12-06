@@ -132,8 +132,6 @@ function writeTree (files) {
   const agentRules = join(root, '.agents/rules')
   rmSync(cursorRules, { recursive: true, force: true })
   rmSync(agentRules, { recursive: true, force: true })
-  rmSync(join(root, '.cursor/skills'), { recursive: true, force: true })
-  rmSync(join(root, '.agents/skills'), { recursive: true, force: true })
   for (const [path, contents] of files) {
     mkdirSync(dirname(path), { recursive: true })
     writeFileSync(path, contents)

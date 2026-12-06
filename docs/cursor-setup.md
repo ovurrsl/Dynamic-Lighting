@@ -50,4 +50,4 @@ Kaynak kontrolü bağlandıktan sonra masaüstünde ajan girişinin altındaki a
 3. Customize sayfasında `heroui-react`, `next-devtools` ve `vercel` görünsün. Vercel OAuth isteyebilir.
 4. `AGENTS.md` kökte duruyor olsun.
 
-Eski belge: [`docs/cursor.md`](cursor.md).
+Üç ortamın ortak kaynağı [`docs/agent-setup.md`](agent-setup.md). Eski belge: [`docs/cursor.md`](cursor.md).

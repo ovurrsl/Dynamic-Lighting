@@ -8,6 +8,7 @@ icon: book-open
 color: brand
 ---
 
+<!-- GENERATED from agents/ — edit there, run npm run agents:sync -->
 # Design and hero
 
 ## Read first

@@ -9,6 +9,7 @@ icon: terminal
 color: purple
 ---
 
+<!-- GENERATED from agents/ — edit there, run npm run agents:sync -->
 # Extension
 
 UI-less MV3 extension. Source is `extension/`. The build writes three trees, all gitignored: `extension/dist/chrome`, `extension/dist/edge`, `extension/dist/firefox`. There is no popup, options page, side panel, or native host.

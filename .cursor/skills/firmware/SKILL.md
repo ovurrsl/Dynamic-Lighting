@@ -8,6 +8,7 @@ icon: code
 color: orange
 ---
 
+<!-- GENERATED from agents/ — edit there, run npm run agents:sync -->
 # Firmware
 
 Read this before editing anything under `AmbiFluxNanoR4LampArray/`.

@@ -9,6 +9,7 @@ icon: beaker
 color: cyan
 ---
 
+<!-- GENERATED from agents/ — edit there, run npm run agents:sync -->
 # Engine
 
 `lib/engine/` turns a captured frame into per-LED colours and the bytes that go on the wire. The extension bundles it with esbuild. `node --test` runs it directly. Both break if a module touches the DOM.

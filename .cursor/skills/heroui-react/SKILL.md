@@ -6,6 +6,7 @@ metadata:
   version: "3.0.1"
 ---
 
+<!-- GENERATED from agents/ — edit there, run npm run agents:sync -->
 # HeroUI v3 React Development Guide
 
 HeroUI v3 is a component library built on **Tailwind CSS v4** and **React Aria Components**, providing accessible, customizable UI components for React applications.

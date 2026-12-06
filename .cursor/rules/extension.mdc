@@ -1,9 +1,10 @@
 ---
-description: Chrome MV3 extension build, capture, and serial constraints
-globs: extension/**,lib/extension/**/*.ts,lib/extension-client.ts,lib/browser-capture.ts,lib/web-serial.ts,scripts/build-extension.mjs
+description: "Chrome MV3 extension build, capture, and serial constraints"
+globs: "extension/**,lib/extension/**/*.ts,lib/extension-client.ts,lib/browser-capture.ts,lib/web-serial.ts,scripts/build-extension.mjs"
 alwaysApply: false
 ---
 
+<!-- GENERATED from agents/ — edit there, run npm run agents:sync -->
 # Extension
 
 Manifest V3. The service worker has no DOM and no media APIs. Capture and the serial link run in the offscreen document. Build with `npm run build:extension` (esbuild → `extension/dist`, gitignored). Typecheck with `npm run typecheck:extension`.

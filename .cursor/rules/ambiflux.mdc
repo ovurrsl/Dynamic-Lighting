@@ -1,11 +1,12 @@
 ---
-description: AmbiFlux stack, architecture boundaries, and where the source of truth lives
+description: "AmbiFlux stack, architecture boundaries, and where the source of truth lives"
 alwaysApply: true
 ---
 
+<!-- GENERATED from agents/ — edit there, run npm run agents:sync -->
 # AmbiFlux
 
-Next.js 16, React 19, HeroUI v3, Tailwind 4, Zod, Supabase. Read `README.md` before inventing a second architecture.
+Next.js 16, React 19, HeroUI v3, Tailwind 4, Zod. The app is free; there is no licence database. Read `README.md` before inventing a second architecture.
 
 - This Next.js is not the one you remember. Before using a Next API, read the matching guide in `node_modules/next/dist/docs/` and heed deprecation notices.
 - HeroUI v2 patterns are wrong here (no `HeroUIProvider`, no flat props, no Tailwind v3 theme package). Visual contract: `DESIGN.md`. Component map: the HeroUI index in `AGENTS.md`. Fetch the component doc before writing UI.

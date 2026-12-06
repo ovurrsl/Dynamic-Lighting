@@ -1,9 +1,10 @@
 ---
 description: Pure TypeScript ambilight engine constraints
-globs: lib/engine/**/*.ts,test/engine-*.test.ts,lib/light.ts,lib/colour.ts
+globs: "lib/engine/**/*.ts,test/engine-*.test.ts,lib/light.ts,lib/colour.ts"
 alwaysApply: false
 ---
 
+<!-- GENERATED from agents/ — edit there, run npm run agents:sync -->
 # Engine
 
 `lib/engine/` is shared by the extension and by `node --test`. It must not import DOM, `window`, `chrome`, React, or Next.

@@ -12,11 +12,23 @@ export default tseslint.config(
       '.claude/**',
       '.agents/**',
       '.cursor/**',
+      '.agents/**',
+      'agents/**',
       'extension/src/webcodecs.d.ts'
     ]
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
+  {
+    files: ['scripts/**/*.mjs', 'eslint.config.mjs'],
+    languageOptions: {
+      globals: {
+        process: 'readonly',
+        console: 'readonly',
+        Buffer: 'readonly'
+      }
+    }
+  },
   {
     rules: {
       '@typescript-eslint/no-unused-vars': ['error', {

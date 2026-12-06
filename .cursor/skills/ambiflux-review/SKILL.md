@@ -9,6 +9,7 @@ icon: bug
 color: yellow
 ---
 
+<!-- GENERATED from agents/ — edit there, run npm run agents:sync -->
 # Review
 
 Do not report a pass you did not run. Quote the command and its exit status.

@@ -1,9 +1,10 @@
 ---
 description: HeroUI v3 visual rules for the control panel
-globs: components/**/*.tsx,app/**/*.tsx,app/**/*.css
+globs: "components/**/*.tsx,app/**/*.tsx,app/**/*.css"
 alwaysApply: false
 ---
 
+<!-- GENERATED from agents/ — edit there, run npm run agents:sync -->
 # Design
 
 `DESIGN.md` is the visual contract. The installed `@heroui/styles` CSS wins if the two disagree. Do not override HeroUI variables or component classes in `app/styles.css`. Tailwind on a HeroUI component is layout only (flex, gap, padding, width). Colour, radius, and shadow stay on the kit tokens.

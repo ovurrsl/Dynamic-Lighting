@@ -12,6 +12,8 @@ source: "https://github.com/heroui-inc/heroui/blob/v3/packages/styles/themes/def
 
 Use this file as the visual implementation contract when building a product with HeroUI v3. It describes the default HeroUI theme for designers and coding agents. The theme CSS remains the source of truth.
 
+This project uses the kit as shipped. Do not add a second design system, and do not override HeroUI component classes or theme variables in application CSS. Tailwind is for layout. A custom theme, if one is ever needed, goes through HeroUI's documented theming (CSS variables in a named theme), not ad-hoc overrides.
+
 ## Setup
 
 Install `@heroui/react` and import HeroUI after Tailwind CSS:

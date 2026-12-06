@@ -68,20 +68,92 @@ if (probe.error) {
   problems.push('function record_activation accepted an unknown licence key; the activations -> licences foreign key is missing')
 }
 
+const claimProbe = await db.rpc('claim_activation', {
+  p_licence_key: '__schema_probe_nonexistent__',
+  p_fingerprint: '__schema_probe__',
+  p_app_version: null
+})
+
+if (claimProbe.error) {
+  const message = claimProbe.error.message ?? ''
+  if (/could not find|does not exist|not found/i.test(message)) {
+    problems.push(`function claim_activation is missing: ${message}`)
+  } else {
+    problems.push(`function claim_activation failed unexpectedly: ${message}`)
+  }
+} else {
+  const row = Array.isArray(claimProbe.data) ? claimProbe.data[0] : claimProbe.data
+  if (row?.outcome === 'not_found') {
+    console.log('  ok    function claim_activation (rejected an unknown licence, as it should)')
+  } else {
+    problems.push(`function claim_activation returned unexpected outcome for unknown licence: ${JSON.stringify(row)}`)
+  }
+}
+
 /**
  * The one check worth doing that is not about the app working: if RLS is off,
- * the project's anon key - which is public by design - can read every licence
- * key ever issued. Only checkable when the anon key is available, so it warns
- * rather than failing when it is not set.
+ * the project's anon key - which is public by design - can read or write every
+ * table or invoke security-definer RPCs. Test reads, writes, and RPC denial so
+ * an empty database never produces a false-positive OK.
  */
 const anonKey = process.env.SUPABASE_ANON_KEY
 if (anonKey) {
   const anon = createClient(url, anonKey, { auth: { persistSession: false, autoRefreshToken: false } })
-  const { data, error } = await anon.from('licences').select('licence_key').limit(1)
-  if (error || (data ?? []).length === 0) {
-    console.log('  ok    row level security (the public anon key reads nothing)')
+  const rlsProblems = []
+
+  const { data: readRows, error: readErr } = await anon.from('licences').select('licence_key').limit(1)
+  if (!readErr && (readRows ?? []).length > 0) {
+    rlsProblems.push('anon key can read licences')
+  }
+
+  const probeKey = '__rls_probe_nonexistent__'
+  const writeProbes = [
+    {
+      table: 'licences',
+      run: () => anon.from('licences').insert({ licence_key: probeKey }),
+      cleanup: () => db.from('licences').delete().eq('licence_key', probeKey)
+    },
+    {
+      table: 'activations',
+      run: () => anon.from('activations').insert({ licence_key: probeKey, fingerprint: '__rls_probe_fp__' }),
+      cleanup: () => db.from('activations').delete().eq('licence_key', probeKey)
+    },
+    {
+      table: 'presets',
+      run: () => anon.from('presets').insert({ licence_key: probeKey, preset_id: '__rls_probe__', name: 'probe', payload: {} }),
+      cleanup: () => db.from('presets').delete().eq('licence_key', probeKey)
+    }
+  ]
+
+  for (const target of writeProbes) {
+    const { error } = await target.run()
+    if (!error) {
+      await target.cleanup()
+      rlsProblems.push(`anon key was allowed to insert into ${target.table}`)
+    } else if (!/row-level security|permission denied/i.test(error.message ?? '') && error.code !== '42501') {
+      rlsProblems.push(`anon insert into ${target.table} was not blocked by RLS (${error.code ?? 'no-code'}: ${error.message})`)
+    }
+  }
+
+  for (const fn of ['record_activation', 'claim_activation']) {
+    const { error } = await anon.rpc(fn, {
+      p_licence_key: probeKey,
+      p_fingerprint: '__rls_probe_fp__',
+      p_app_version: null
+    })
+    if (!error) {
+      rlsProblems.push(`anon key was allowed to execute ${fn}()`)
+    } else if (!/permission denied|not authorized|must be/i.test(error.message ?? '') && error.code !== '42501') {
+      rlsProblems.push(`anon rpc ${fn}() was not denied by permissions (${error.code ?? 'no-code'}: ${error.message})`)
+    }
+  }
+
+  if (rlsProblems.length === 0) {
+    console.log('  ok    row level security (anon reads, writes, and activation RPCs denied)')
   } else {
-    problems.push('ROW LEVEL SECURITY IS NOT PROTECTING licences: the public anon key can read it')
+    for (const issue of rlsProblems) {
+      problems.push(`ROW LEVEL SECURITY IS NOT PROTECTING THE DATABASE: ${issue}`)
+    }
   }
 } else {
   console.log('  skip  row level security check (set SUPABASE_ANON_KEY to run it)')

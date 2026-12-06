@@ -45,24 +45,36 @@ export function enforceRateLimit (request: Request, route: string): Response | n
  * is already signed, already scoped to one licence, and the client already holds
  * it, so adding passwords on top would buy nothing.
  *
- * An expired token is accepted here. The alternative is a customer whose presets
- * vanish because our host was asleep when their refresh was due, which is the
- * same fail-closed trap the engine avoids.
+ * Tokens within the offline grace window are accepted so transient refresh
+ * failures do not cut off active customers, while tokens expired past grace
+ * are rejected.
  */
+const BEARER_HEADER = /^Bearer\s+(\S+)$/i
+const MIN_TOKEN_LENGTH = 32
+const MAX_TOKEN_LENGTH = 4096
+
 export function requireLicence (
   request: Request
 ): { ok: true, licence: LicenceIdentity } | { ok: false, response: Response } {
-  const header = request.headers.get('authorization') ?? ''
-  const [scheme, token] = header.split(' ')
+  const header = request.headers.get('authorization')?.trim() ?? ''
+  const match = BEARER_HEADER.exec(header)
 
-  if (scheme !== 'Bearer' || !token) {
+  if (!match) {
     return { ok: false, response: apiError(401, 'authorization_required') }
+  }
+
+  const token = match[1]!
+  if (token.length < MIN_TOKEN_LENGTH || token.length > MAX_TOKEN_LENGTH) {
+    return { ok: false, response: apiError(401, 'token_malformed') }
   }
 
   const { licenceKeys } = getContext()
   const result = verifyToken(licenceKeys.publicKey, token)
   if (!result.ok) {
     return { ok: false, response: apiError(401, result.reason) }
+  }
+  if (result.expired && !result.withinGrace) {
+    return { ok: false, response: apiError(401, 'token_expired') }
   }
 
   return {

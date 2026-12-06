@@ -1,35 +1,46 @@
 import { APP_VERSION } from '#data/version'
 
 import { DEFAULT_ENGINE_CONFIG, parseEngineConfig, type EngineConfig } from '#lib/engine/config'
-import { isMessage, type Message } from '#lib/extension/messages'
+import { isMessage, type EngineState, type EngineStats, type Message, type SolidColorCommand } from '#lib/extension/messages'
 
 /**
- * The service worker. It owns exactly one thing: the offscreen document's
- * lifecycle. No capture, no sampling, no serial here - MV3 service workers have
- * no DOM, no media APIs, and are killed after ~30 s of idleness, so anything
- * with state lives in the offscreen document and this file stays a relay.
- *
- * Why an offscreen document at all is measured, not assumed: on Chromium 141
- * MediaStreamTrackProcessor exists in `window` and NOT in a DedicatedWorker, so
- * the engine needs a document; the offscreen document is the only document an
- * extension has that is never rendered, hence never occluded, hence never
- * throttled the way a background tab is. See docs/hyperion-port-plan.md §2.
+ * The service worker. It owns the offscreen document's lifecycle and the
+ * desktop-capture picker (which needs a persistent context + targetTab so a
+ * popup closing on focus loss never aborts capture start). No sampling or
+ * serial here - MV3 service workers have no DOM, no media APIs, and are killed
+ * after ~30 s of idleness.
  */
 
 const OFFSCREEN_URL = 'offscreen.html'
 /** Where the configuration lives across a worker that Chrome keeps killing. */
 const CONFIG_KEY = 'ambiflux/config'
+const SESSION_STATE_KEY = 'ambiflux/lastState'
+const SESSION_STATS_KEY = 'ambiflux/lastStats'
+
+const EXTERNAL_ALLOWLIST = new Set<Message['type']>([
+  'ambiflux/ping',
+  'ambiflux/status',
+  'ambiflux/config',
+  'ambiflux/config-get',
+  'ambiflux/stop',
+  'ambiflux/color'
+])
 
 let creating: Promise<void> | null = null
+let closing: Promise<void> | null = null
+let picking = false
 
-async function ensureOffscreen (): Promise<void> {
-  // chrome.runtime.getContexts is the supported way to ask whether the
-  // document already exists (Chrome 116+). Creating a second one throws.
+async function offscreenExists (): Promise<boolean> {
   const contexts = await chrome.runtime.getContexts({
     contextTypes: [chrome.runtime.ContextType.OFFSCREEN_DOCUMENT],
     documentUrls: [chrome.runtime.getURL(OFFSCREEN_URL)]
   })
-  if (contexts.length > 0) return
+  return contexts.length > 0
+}
+
+async function ensureOffscreen (): Promise<void> {
+  if (closing !== null) await closing
+  if (await offscreenExists()) return
 
   // Two callers racing here would both try to create; hold one promise.
   if (creating === null) {
@@ -45,8 +56,102 @@ async function ensureOffscreen (): Promise<void> {
   await creating
 }
 
-let lastState: Message & { type: 'ambiflux/state' } | null = null
-let lastStats: Message & { type: 'ambiflux/stats' } | null = null
+async function closeOffscreen (): Promise<void> {
+  if (creating !== null) await creating
+  if (!(await offscreenExists())) return
+
+  if (closing === null) {
+    closing = chrome.offscreen.closeDocument()
+      .catch(() => { /* already closed */ })
+      .finally(() => { closing = null })
+  }
+  await closing
+}
+
+let lastState: (Message & { type: 'ambiflux/state' }) | null = null
+let lastStats: (Message & { type: 'ambiflux/stats' }) | null = null
+
+async function persistState (stateMessage: Message & { type: 'ambiflux/state' }): Promise<void> {
+  lastState = stateMessage
+  try {
+    await chrome.storage.session.set({ [SESSION_STATE_KEY]: stateMessage })
+  } catch {
+    // Session storage unavailable; in-memory cache still holds it for this turn.
+  }
+}
+
+async function persistStats (statsMessage: Message & { type: 'ambiflux/stats' }): Promise<void> {
+  lastStats = statsMessage
+  try {
+    await chrome.storage.session.set({ [SESSION_STATS_KEY]: statsMessage })
+  } catch {
+    // Session storage unavailable.
+  }
+}
+
+async function clearSessionSnapshot (): Promise<void> {
+  lastState = { type: 'ambiflux/state', target: 'sw', state: 'idle' }
+  lastStats = null
+  try {
+    await chrome.storage.session.set({ [SESSION_STATE_KEY]: lastState })
+    await chrome.storage.session.remove(SESSION_STATS_KEY)
+  } catch {
+    // Session storage unavailable.
+  }
+}
+
+async function readSessionSnapshot (): Promise<{ state: EngineState; stats: EngineStats | null }> {
+  const alive = await offscreenExists()
+  if (!alive) {
+    if (lastState?.state === 'running' || lastState?.state === 'starting') {
+      await clearSessionSnapshot()
+    } else {
+      try {
+        const stored = await chrome.storage.session.get(SESSION_STATE_KEY)
+        const storedState = stored[SESSION_STATE_KEY]
+        if (isMessage(storedState) && storedState.type === 'ambiflux/state' &&
+            (storedState.state === 'running' || storedState.state === 'starting')) {
+          await clearSessionSnapshot()
+        }
+      } catch {
+        // Ignore session storage errors.
+      }
+    }
+    return { state: 'idle', stats: null }
+  }
+
+  if (lastState === null || lastStats === null) {
+    try {
+      const stored = await chrome.storage.session.get([SESSION_STATE_KEY, SESSION_STATS_KEY])
+      const storedState = stored[SESSION_STATE_KEY]
+      if (lastState === null && isMessage(storedState) && storedState.type === 'ambiflux/state') {
+        lastState = storedState
+      }
+      const storedStats = stored[SESSION_STATS_KEY]
+      if (lastStats === null && isMessage(storedStats) && storedStats.type === 'ambiflux/stats') {
+        lastStats = storedStats
+      }
+    } catch {
+      // Fall through to offscreen query if needed.
+    }
+  }
+
+  if (lastState === null) {
+    try {
+      const reply: unknown = await chrome.runtime.sendMessage({ type: 'ambiflux/ping', target: 'offscreen' } satisfies Message)
+      if (isMessage(reply) && reply.type === 'ambiflux/pong') {
+        await persistState({ type: 'ambiflux/state', target: 'sw', state: reply.engine })
+      }
+    } catch {
+      // Offscreen may have closed concurrently.
+    }
+  }
+
+  return {
+    state: lastState?.state ?? 'idle',
+    stats: lastStats?.stats ?? null
+  }
+}
 
 /**
  * The configuration in force, and the worker is its owner: the offscreen
@@ -79,7 +184,7 @@ async function loadConfig (): Promise<EngineConfig> {
  * config that cannot be built must never reach storage, or the next start
  * would load it and fail with no one listening.
  */
-async function setConfig (value: unknown): Promise<{ config: EngineConfig, error?: string }> {
+async function setConfig (value: unknown): Promise<{ config: EngineConfig; error?: string }> {
   let parsed: EngineConfig
   try {
     parsed = parseEngineConfig(value)
@@ -106,103 +211,283 @@ async function relayToOffscreen (message: Message): Promise<unknown> {
   return chrome.runtime.sendMessage(message)
 }
 
-async function offscreenExists (): Promise<boolean> {
-  const contexts = await chrome.runtime.getContexts({
-    contextTypes: [chrome.runtime.ContextType.OFFSCREEN_DOCUMENT],
-    documentUrls: [chrome.runtime.getURL(OFFSCREEN_URL)]
-  })
-  return contexts.length > 0
+async function startWithConfig (streamId: string, providedConfig?: EngineConfig): Promise<unknown> {
+  const effectiveConfig = providedConfig ?? await loadConfig()
+  return relayToOffscreen({
+    type: 'ambiflux/start',
+    target: 'offscreen',
+    streamId,
+    config: effectiveConfig
+  } satisfies Message)
 }
 
-/**
- * Status is answered from what the offscreen document last pushed, not by
- * waking it: a page polling once a second must never be the reason the engine
- * document exists. If the document is gone, so is the engine, whatever the
- * cache says.
- */
-async function status (): Promise<Message> {
-  const alive = await offscreenExists()
-  return {
-    type: 'ambiflux/status-reply',
-    version: APP_VERSION,
-    state: alive ? lastState?.state ?? 'idle' : 'idle',
-    stats: alive ? lastStats?.stats ?? null : null
+async function findTargetTab (): Promise<chrome.tabs.Tab | undefined> {
+  const [lastFocused] = await chrome.tabs.query({ active: true, lastFocusedWindow: true })
+  if (lastFocused?.id !== undefined && lastFocused.url !== undefined) return lastFocused
+  const activeTabs = await chrome.tabs.query({ active: true })
+  const activeWithUrl = activeTabs.find((t) => t.id !== undefined && t.url !== undefined)
+  if (activeWithUrl !== undefined) return activeWithUrl
+  const allTabs = await chrome.tabs.query({})
+  return allTabs.find((t) => t.id !== undefined && t.url !== undefined)
+}
+
+function chooseMedia (targetTab: chrome.tabs.Tab): Promise<string> {
+  return new Promise((resolve, reject) => {
+    try {
+      chrome.desktopCapture.chooseDesktopMedia(['screen', 'window', 'tab'], targetTab, (streamId) => {
+        const err = chrome.runtime.lastError
+        if (err !== undefined && err !== null) {
+          reject(new Error(err.message ?? 'chooseDesktopMedia failed'))
+          return
+        }
+        resolve(streamId)
+      })
+    } catch (error) {
+      reject(error instanceof Error ? error : new Error(String(error)))
+    }
+  })
+}
+
+async function pickAndStart (): Promise<unknown> {
+  if (picking) {
+    return { error: 'Ekran seçici zaten açık.' }
+  }
+  picking = true
+  try {
+    const targetTab = await findTargetTab()
+    if (targetTab === undefined) {
+      return { error: 'Ekran seçimi için etkin bir sekme bulunamadı.' }
+    }
+    const streamId = await chooseMedia(targetTab)
+    if (!streamId) {
+      return { cancelled: true }
+    }
+    return await startWithConfig(streamId)
+  } finally {
+    picking = false
   }
 }
 
-function handle (message: unknown, sendResponse: (r: unknown) => void): boolean {
+async function stopOffscreen (): Promise<unknown> {
+  let reply: unknown = { state: 'idle' }
+  if (await offscreenExists()) {
+    try {
+      reply = await chrome.runtime.sendMessage({ type: 'ambiflux/stop', target: 'offscreen' } satisfies Message)
+    } catch {
+      // Offscreen may have closed before replying.
+    }
+  }
+  await clearSessionSnapshot()
+  await closeOffscreen()
+  return reply
+}
+
+async function handleColorCommand (command: SolidColorCommand): Promise<Message> {
+  if (command.mode === 'solid') {
+    const wasOpen = await offscreenExists()
+    await ensureOffscreen()
+    if (!wasOpen) {
+      const currentConfig = await loadConfig()
+      try {
+        await chrome.runtime.sendMessage({
+          type: 'ambiflux/config',
+          target: 'offscreen',
+          config: currentConfig
+        } satisfies Message)
+      } catch {
+        // Offscreen will fall back to its boot config-get if config send fails.
+      }
+    }
+  } else if (!(await offscreenExists())) {
+    return {
+      type: 'ambiflux/color-reply',
+      ok: true,
+      mode: command.mode
+    }
+  }
+
+  const reply: unknown = await chrome.runtime.sendMessage({
+    type: 'ambiflux/color',
+    target: 'offscreen',
+    command
+  } satisfies Message)
+  if (isMessage(reply) && reply.type === 'ambiflux/color-reply') {
+    return reply
+  }
+  return {
+    type: 'ambiflux/color-reply',
+    ok: false,
+    mode: command.mode,
+    error: 'Offscreen did not return a valid color reply'
+  }
+}
+
+function handle (
+  message: unknown,
+  sender: chrome.runtime.MessageSender,
+  sendResponse: (r: unknown) => void,
+  external: boolean
+): boolean {
   if (!isMessage(message)) return false
   if ('target' in message && message.target !== 'sw') return false
+  if (external && !EXTERNAL_ALLOWLIST.has(message.type)) return false
 
   switch (message.type) {
     case 'ambiflux/ping':
-      sendResponse({
-        type: 'ambiflux/pong',
-        version: APP_VERSION,
-        engine: lastState?.state ?? 'idle'
-      } satisfies Message)
-      return false
+      void (async () => {
+        try {
+          const snap = await readSessionSnapshot()
+          sendResponse({
+            type: 'ambiflux/pong',
+            version: APP_VERSION,
+            engine: snap.state
+          } satisfies Message)
+        } catch (error) {
+          sendResponse({ error: error instanceof Error ? error.message : String(error) })
+        }
+      })()
+      return true
 
     case 'ambiflux/status':
-      status().then(sendResponse, (error: unknown) => sendResponse({ error: String(error) }))
+      void (async () => {
+        try {
+          const snap = await readSessionSnapshot()
+          sendResponse({
+            type: 'ambiflux/status-reply',
+            version: APP_VERSION,
+            state: snap.state,
+            stats: snap.stats
+          } satisfies Message)
+        } catch (error) {
+          sendResponse({ error: error instanceof Error ? error.message : String(error) })
+        }
+      })()
       return true
 
     case 'ambiflux/config':
-      setConfig(message.config).then(
-        (result) => sendResponse({
-          type: 'ambiflux/config-reply',
-          config: result.config,
-          ...(result.error === undefined ? {} : { error: result.error })
-        } satisfies Message),
-        (error: unknown) => sendResponse({ type: 'ambiflux/config-reply', config: null, error: String(error) } satisfies Message)
-      )
+      void (async () => {
+        try {
+          const result = await setConfig(message.config)
+          sendResponse({
+            type: 'ambiflux/config-reply',
+            config: result.config,
+            ...(result.error === undefined ? {} : { error: result.error })
+          } satisfies Message)
+        } catch (error) {
+          sendResponse({
+            type: 'ambiflux/config-reply',
+            config: null,
+            error: error instanceof Error ? error.message : String(error)
+          } satisfies Message)
+        }
+      })()
       return true
 
     case 'ambiflux/config-get':
-      loadConfig().then(
-        (current) => sendResponse({ type: 'ambiflux/config-reply', config: current } satisfies Message),
-        (error: unknown) => sendResponse({ type: 'ambiflux/config-reply', config: null, error: String(error) } satisfies Message)
-      )
+      void (async () => {
+        try {
+          const current = await loadConfig()
+          sendResponse({ type: 'ambiflux/config-reply', config: current } satisfies Message)
+        } catch (error) {
+          sendResponse({
+            type: 'ambiflux/config-reply',
+            config: null,
+            error: error instanceof Error ? error.message : String(error)
+          } satisfies Message)
+        }
+      })()
+      return true
+
+    case 'ambiflux/pick-start':
+      void (async () => {
+        try {
+          sendResponse(await pickAndStart())
+        } catch (error) {
+          sendResponse({ error: error instanceof Error ? error.message : String(error) })
+        }
+      })()
       return true
 
     case 'ambiflux/start':
-    case 'ambiflux/serial':
-      relayToOffscreen({ ...message, target: 'offscreen' })
-        .then(sendResponse, (error: unknown) => sendResponse({ error: String(error) }))
-      return true // async response
-
-    case 'ambiflux/stop':
-      // Nothing to stop if the document does not exist; do not create one to
-      // tell it so.
-      offscreenExists()
-        .then((alive) => alive ? chrome.runtime.sendMessage({ ...message, target: 'offscreen' }) : { state: 'idle' })
-        .then(sendResponse, (error: unknown) => sendResponse({ error: String(error) }))
+      void (async () => {
+        try {
+          sendResponse(await startWithConfig(message.streamId, message.config))
+        } catch (error) {
+          sendResponse({ error: error instanceof Error ? error.message : String(error) })
+        }
+      })()
       return true
 
-    // The offscreen document reports upward; the worker keeps the latest so a
-    // popup or page that opens later can read it without waiting for the next
-    // tick. It does not forward on its own - the page asks.
-    case 'ambiflux/stats':
-      lastStats = message
+    case 'ambiflux/serial':
+      void (async () => {
+        try {
+          sendResponse(await relayToOffscreen({ ...message, target: 'offscreen' }))
+        } catch (error) {
+          sendResponse({ error: error instanceof Error ? error.message : String(error) })
+        }
+      })()
+      return true
+
+    case 'ambiflux/stop':
+      void (async () => {
+        try {
+          sendResponse(await stopOffscreen())
+        } catch (error) {
+          sendResponse({ error: error instanceof Error ? error.message : String(error) })
+        }
+      })()
+      return true
+
+    case 'ambiflux/color':
+      void (async () => {
+        try {
+          sendResponse(await handleColorCommand(message.command))
+        } catch (error) {
+          sendResponse({
+            type: 'ambiflux/color-reply',
+            ok: false,
+            mode: message.command.mode,
+            error: error instanceof Error ? error.message : String(error)
+          } satisfies Message)
+        }
+      })()
+      return true
+
+    // Only the offscreen document itself may push stats/state upward.
+    case 'ambiflux/stats': {
+      if (sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL(OFFSCREEN_URL)) {
+        return false
+      }
+      void persistStats(message)
       sendResponse(undefined)
       return false
-    case 'ambiflux/state':
-      lastState = message
+    }
+
+    case 'ambiflux/state': {
+      if (sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL(OFFSCREEN_URL)) {
+        return false
+      }
+      void persistState(message)
       sendResponse(undefined)
       return false
+    }
 
     default:
       return false
   }
 }
 
-// Internal traffic: popup and offscreen document.
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => handle(message, sendResponse))
+// Internal traffic: popup, setup tab, and offscreen document.
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (sender.id !== undefined && sender.id !== chrome.runtime.id) return false
+  return handle(message, sender, sendResponse, false)
+})
 
-// External traffic: the hosted panel, admitted by externally_connectable. The
-// browser rejects any origin not in that list before this listener ever runs,
-// so there is no origin check to get wrong here.
-chrome.runtime.onMessageExternal.addListener((message, _sender, sendResponse) => handle(message, sendResponse))
+// External traffic: the hosted panel, admitted by externally_connectable and
+// restricted to the panel allowlist.
+chrome.runtime.onMessageExternal.addListener((message, sender, sendResponse) => {
+  return handle(message, sender, sendResponse, true)
+})
 
 export function currentStats (): Message | null {
   return lastStats

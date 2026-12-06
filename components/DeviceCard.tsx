@@ -1,7 +1,7 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
-import { Button, Card, Surface } from '@heroui/react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Alert, Button, Card, Surface } from '@heroui/react'
 
 import { fetchStatus, probeExtension, stopEngine, type ExtensionProbe } from '#lib/extension-client'
 import type { EngineState, EngineStats } from '#lib/extension/messages'
@@ -19,22 +19,59 @@ const LINK_LABEL = {
   port: 'seri port'
 } as const
 
+const POLL_INTERVAL_MS = 1000
+const MAX_MISSED_POLLS = 3
+
 const fmt = (n: number, digits = 1): string => (Number.isFinite(n) ? n.toFixed(digits) : '–')
 
+export interface DeviceStatusSnapshot {
+  probe: ExtensionProbe | null
+  state: EngineState
+  stats: EngineStats | null
+  version: string
+}
+
 /**
- * The live view of the engine. Polls the extension once a second while it
- * answers; the numbers are the four counters the plan asks for, shown apart
- * because they fail apart. A missing extension is shown as missing.
+ * The live view of the engine. Polls the extension once a second while the
+ * page is visible and the extension answers; the numbers are the four counters
+ * the plan asks for, shown apart because they fail apart. A missing extension
+ * is shown as missing.
  */
-export function DeviceCard () {
+export function DeviceCard ({
+  onStatusChange
+}: {
+  onStatusChange?: (status: DeviceStatusSnapshot) => void
+} = {}) {
   const [probe, setProbe] = useState<ExtensionProbe | null>(null)
   const [stats, setStats] = useState<EngineStats | null>(null)
   const [state, setState] = useState<EngineState>('idle')
   const [version, setVersion] = useState<string>('')
+  const [isStopping, setIsStopping] = useState(false)
+  const [actionError, setActionError] = useState<string | null>(null)
+  const mountedRef = useRef(true)
+  const statusCallbackRef = useRef(onStatusChange)
+  statusCallbackRef.current = onStatusChange
+
+  useEffect(() => {
+    statusCallbackRef.current?.({ probe, state, stats, version })
+  }, [probe, state, stats, version])
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
 
   const reprobe = useCallback(() => {
     setProbe(null)
-    void probeExtension().then(setProbe)
+    setActionError(null)
+    void probeExtension().then((result) => {
+      if (!mountedRef.current) return
+      if (result.available) {
+        setVersion(result.version)
+        setState(result.state)
+      }
+      setProbe(result)
+    })
   }, [])
 
   useEffect(() => { reprobe() }, [reprobe])
@@ -42,29 +79,84 @@ export function DeviceCard () {
   useEffect(() => {
     if (probe?.available !== true) return
     let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | null = null
+    let inFlight = false
+    let misses = 0
+
+    const clearTimer = () => {
+      if (timer !== null) {
+        clearTimeout(timer)
+        timer = null
+      }
+    }
+
+    const scheduleNext = () => {
+      clearTimer()
+      if (cancelled || document.hidden) return
+      timer = setTimeout(() => { void tick() }, POLL_INTERVAL_MS)
+    }
+
     const tick = async (): Promise<void> => {
+      if (cancelled || inFlight || document.hidden) return
+      inFlight = true
       const status = await fetchStatus()
+      inFlight = false
       if (cancelled) return
+
       if (status === null) {
-        setProbe({ available: false, reason: 'not-installed', detail: 'yanıt yok' })
+        misses += 1
+        if (misses >= MAX_MISSED_POLLS) {
+          setProbe({ available: false, reason: 'not-installed', detail: 'eklenti yanıt vermiyor' })
+          return
+        }
+        scheduleNext()
         return
       }
+
+      misses = 0
       setStats(status.stats)
       setState(status.state)
       setVersion(status.version)
+      if (status.state !== 'running') setActionError(null)
+      scheduleNext()
     }
-    void tick()
-    const id = setInterval(() => { void tick() }, 1000)
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        clearTimer()
+      } else {
+        clearTimer()
+        void tick()
+      }
+    }
+
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    if (!document.hidden) void tick()
+
     return () => {
       cancelled = true
-      clearInterval(id)
+      clearTimer()
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
   }, [probe])
+
+  const handleStop = useCallback(async () => {
+    setActionError(null)
+    setIsStopping(true)
+    const ok = await stopEngine()
+    if (!mountedRef.current) return
+    setIsStopping(false)
+    if (!ok) {
+      setActionError('Motor durdurulamadı. Eklenti yanıt vermedi.')
+    }
+  }, [])
+
+  const displayVersion = version !== '' ? version : (probe?.available ? probe.version : '')
 
   return (
     <Card variant="default">
       <Card.Header>
-        <Card.Title>Cihaz</Card.Title>
+        <Card.Title render={(props) => <h2 {...props} />}>Cihaz</Card.Title>
         <Card.Description>
           Yakalama ve seri port tarayıcı eklentisinde çalışıyor; bu kart eklentiden okur.
         </Card.Description>
@@ -73,14 +165,27 @@ export function DeviceCard () {
         {probe === null && <p className="text-sm text-muted">Eklenti aranıyor…</p>}
 
         {probe?.available === false && (
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="text-sm text-muted">
-              {probe.reason === 'no-runtime'
-                ? 'Bu tarayıcı eklenti mesajlaşmasını desteklemiyor (Chromium gerekir) ya da bu adres eklentinin izin listesinde değil.'
-                : 'Eklenti bulunamadı. Yüklüyse Chrome\'da chrome://extensions altında etkin olduğundan emin olun.'}
-            </span>
-            <Button size="sm" variant="secondary" onPress={reprobe}>Yeniden dene</Button>
-          </div>
+          <Alert status="warning">
+            <Alert.Indicator />
+            <Alert.Content>
+              <Alert.Title>
+                {probe.reason === 'no-runtime' ? 'Tarayıcı desteği yok' : 'Eklenti bulunamadı'}
+              </Alert.Title>
+              <Alert.Description className="flex flex-col gap-1">
+                <span>
+                  {probe.reason === 'no-runtime'
+                    ? 'Bu tarayıcı eklenti mesajlaşmasını desteklemiyor (Chromium gerekir) ya da bu adres eklentinin izin listesinde değil.'
+                    : 'Eklenti bulunamadı. Yüklüyse Chrome\'da chrome://extensions altında etkin olduğundan emin olun.'}
+                </span>
+                {probe.reason === 'not-installed' && probe.detail !== undefined && probe.detail.length > 0 && (
+                  <span className="font-mono text-xs opacity-80">Ayrıntı: {probe.detail}</span>
+                )}
+              </Alert.Description>
+              <div className="mt-2">
+                <Button size="sm" variant="secondary" onPress={reprobe}>Yeniden dene</Button>
+              </div>
+            </Alert.Content>
+          </Alert>
         )}
 
         {probe?.available === true && (
@@ -89,11 +194,38 @@ export function DeviceCard () {
               <span className="rounded-full bg-background/60 px-3 py-1 text-sm">
                 {STATE_LABEL[state]}
               </span>
-              <span className="text-xs text-muted">eklenti v{version}</span>
+              <span className="text-xs text-muted">eklenti v{displayVersion}</span>
               {state === 'running' && (
-                <Button size="sm" variant="secondary" onPress={() => { void stopEngine() }}>Durdur</Button>
+                <Button
+                  isPending={isStopping}
+                  size="sm"
+                  variant="secondary"
+                  onPress={() => { void handleStop() }}
+                >
+                  Durdur
+                </Button>
               )}
             </div>
+
+            {actionError !== null && (
+              <Alert role="alert" status="danger">
+                <Alert.Indicator />
+                <Alert.Content>
+                  <Alert.Title>İşlem başarısız</Alert.Title>
+                  <Alert.Description>{actionError}</Alert.Description>
+                </Alert.Content>
+              </Alert>
+            )}
+
+            {stats?.error !== undefined && (
+              <Alert role="alert" status="danger">
+                <Alert.Indicator />
+                <Alert.Content>
+                  <Alert.Title>Motor hatası</Alert.Title>
+                  <Alert.Description>{stats.error}</Alert.Description>
+                </Alert.Content>
+              </Alert>
+            )}
 
             {stats !== null && (
               <Surface className="grid grid-cols-2 gap-x-6 gap-y-1 rounded-xl p-3 font-mono text-xs sm:grid-cols-3" variant="secondary">
@@ -115,7 +247,6 @@ export function DeviceCard () {
                 {stats.source !== undefined && (
                   <Stat label="kaynak" value={`${stats.source.width}×${stats.source.height}`} />
                 )}
-                {stats.error !== undefined && <Stat label="hata" value={stats.error} />}
               </Surface>
             )}
 

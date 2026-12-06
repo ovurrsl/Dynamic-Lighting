@@ -132,7 +132,7 @@ export function createArrivalMeter (options: ArrivalMeterOptions = {}): ArrivalM
       intervals.sort()
       const at = (q: number): number => intervals[Math.min(n - 2, Math.floor(q * (n - 1)))] as number
       return {
-        fps: (n - 1) / (newest - oldest) * 1000,
+        fps: newest > oldest ? (n - 1) / (newest - oldest) * 1000 : 0,
         p50: at(0.5),
         p99: at(0.99),
         max: intervals[n - 2] as number,

@@ -2,9 +2,11 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
+  ADJUSTMENT_DEFAULTS,
   ConfigError,
   DEFAULT_ENGINE_CONFIG,
   MATRIX_ENGINE_CONFIG,
+  SMOOTHING_MODES,
   configLedCount,
   deserialiseEngineConfig,
   parseEngineConfig,
@@ -12,7 +14,9 @@ import {
   serialiseEngineConfig,
   type EngineConfig
 } from '#lib/engine/config'
-import { DARK_RECT, REFERENCE_LAYOUT, classicLayout, matrixLayout } from '#lib/engine/layout'
+import { BORDER_MODES } from '#lib/engine/border'
+import { DARK_RECT, NO_KEYSTONE, REFERENCE_LAYOUT, classicLayout, matrixLayout } from '#lib/engine/layout'
+import { SAMPLE_MODES, createSampler } from '#lib/engine/sample'
 
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T
 const classic = (over: Record<string, unknown> = {}): unknown =>
@@ -158,4 +162,134 @@ test('parsing does not keep a reference to the caller\'s object', () => {
   raw.blacklist.push({ start: 0, length: 1 })
   assert.equal((config.layout as { top: number }).top, 35, 'the parsed config is its own')
   assert.deepEqual(config.blacklist, [])
+})
+
+test('rejects empty and non-canonical override keys so Number("") === 0 cannot silently override LED 0', () => {
+  for (const badKey of ['', ' ', '01', '-1', '-0', '+1', '1.5', '1.0', '1e2']) {
+    const raw = {
+      ...clone(DEFAULT_ENGINE_CONFIG),
+      colorOrder: { order: 'rgb', overrides: { [badKey]: 'bgr' } }
+    }
+    assert.equal(pathOf(() => parseEngineConfig(raw)), `colorOrder.overrides.${badKey}`)
+  }
+})
+
+test('parses keystone + depth near frame edges cleanly and rejects pinched keystone + edgeGap as ConfigError', () => {
+  const clamped = parseEngineConfig(classic({
+    keystone: { ...NO_KEYSTONE, topLeft: { x: 0, y: 0.94 }, topRight: { x: 1, y: 0.94 } }
+  }))
+  assert.doesNotThrow(() => createSampler({ layout: resolveLayout(clamped), width: 64, height: 36 }))
+
+  assert.equal(
+    pathOf(() => parseEngineConfig(classic({
+      edgeGap: 0.2,
+      keystone: { ...NO_KEYSTONE, topLeft: { x: 0.4, y: 0 }, topRight: { x: 0.5, y: 0 } }
+    }))),
+    'layout'
+  )
+})
+
+test('DEFAULT_ENGINE_CONFIG parses identically without optional pipeline keys', () => {
+  const parsed = parseEngineConfig(clone(DEFAULT_ENGINE_CONFIG))
+  assert.deepEqual(parsed, DEFAULT_ENGINE_CONFIG)
+  assert.equal('sampleMode' in parsed, false)
+  assert.equal('smoothing' in parsed, false)
+  assert.equal('border' in parsed, false)
+  assert.equal('adjustment' in parsed, false)
+})
+
+test('valid sampleMode, smoothing, border, and adjustment sections parse and round-trip cleanly', () => {
+  for (const sampleMode of SAMPLE_MODES) {
+    const parsed = parseEngineConfig({ ...clone(DEFAULT_ENGINE_CONFIG), sampleMode })
+    assert.equal(parsed.sampleMode, sampleMode)
+  }
+
+  for (const mode of SMOOTHING_MODES) {
+    const parsed = parseEngineConfig({
+      ...clone(DEFAULT_ENGINE_CONFIG),
+      smoothing: { mode, settlingMs: 0, decay: 1, dither: false }
+    })
+    assert.deepEqual(parsed.smoothing, { mode, settlingMs: 0, decay: 1, dither: false })
+  }
+
+  for (const mode of BORDER_MODES) {
+    const parsed = parseEngineConfig({
+      ...clone(DEFAULT_ENGINE_CONFIG),
+      border: { enabled: true, mode, threshold: 0.5, blurRemovePx: 32 }
+    })
+    assert.deepEqual(parsed.border, { enabled: true, mode, threshold: 0.5, blurRemovePx: 32 })
+  }
+
+  const partial = parseEngineConfig({
+    ...clone(DEFAULT_ENGINE_CONFIG),
+    smoothing: { mode: 'asymmetric' },
+    border: { enabled: false },
+    adjustment: { temperature: 6500, backlightColored: true }
+  })
+  assert.deepEqual(partial.smoothing, { mode: 'asymmetric' })
+  assert.equal('settlingMs' in partial.smoothing!, false)
+  assert.deepEqual(partial.border, { enabled: false })
+  assert.equal('blurRemovePx' in partial.border!, false)
+  assert.deepEqual(partial.adjustment, { temperature: 6500, backlightColored: true })
+  assert.equal('saturationGain' in partial.adjustment!, false)
+
+  const full = parseEngineConfig({
+    ...clone(DEFAULT_ENGINE_CONFIG),
+    sampleMode: 'dominantAdvanced',
+    smoothing: { mode: 'decay', settlingMs: 5000, decay: 50, dither: true },
+    border: { enabled: true, mode: 'osd', threshold: 0, blurRemovePx: 0 },
+    adjustment: {
+      saturationGain: ADJUSTMENT_DEFAULTS.saturationGain,
+      brightnessGain: 5,
+      taper: 0.5,
+      brightness: 100,
+      temperature: 1000,
+      backlightThreshold: 0,
+      backlightColored: false
+    }
+  })
+  assert.deepEqual(deserialiseEngineConfig(serialiseEngineConfig(full)), full)
+})
+
+test('invalid sampleMode, smoothing, border, and adjustment fields throw ConfigError at exact paths', () => {
+  const base = (over: Record<string, unknown>): unknown => ({ ...clone(DEFAULT_ENGINE_CONFIG), ...over })
+
+  assert.equal(pathOf(() => parseEngineConfig(base({ sampleMode: 'mean-squared' }))), 'sampleMode')
+  assert.equal(pathOf(() => parseEngineConfig(base({ sampleMode: 1 }))), 'sampleMode')
+  assert.equal(pathOf(() => parseEngineConfig(base({ sampleMode: null }))), 'sampleMode')
+
+  assert.equal(pathOf(() => parseEngineConfig(base({ smoothing: null }))), 'config.smoothing')
+  assert.equal(pathOf(() => parseEngineConfig(base({ smoothing: { mode: 'cubic' } }))), 'smoothing.mode')
+  assert.equal(pathOf(() => parseEngineConfig(base({ smoothing: { settlingMs: -1 } }))), 'smoothing.settlingMs')
+  assert.equal(pathOf(() => parseEngineConfig(base({ smoothing: { settlingMs: 5001 } }))), 'smoothing.settlingMs')
+  assert.equal(pathOf(() => parseEngineConfig(base({ smoothing: { settlingMs: Number.NaN } }))), 'smoothing.settlingMs')
+  assert.equal(pathOf(() => parseEngineConfig(base({ smoothing: { decay: 0.9 } }))), 'smoothing.decay')
+  assert.equal(pathOf(() => parseEngineConfig(base({ smoothing: { decay: 51 } }))), 'smoothing.decay')
+  assert.equal(pathOf(() => parseEngineConfig(base({ smoothing: { decay: Number.POSITIVE_INFINITY } }))), 'smoothing.decay')
+  assert.equal(pathOf(() => parseEngineConfig(base({ smoothing: { dither: 'yes' } }))), 'smoothing.dither')
+
+  assert.equal(pathOf(() => parseEngineConfig(base({ border: [] }))), 'config.border')
+  assert.equal(pathOf(() => parseEngineConfig(base({ border: { enabled: 1 } }))), 'border.enabled')
+  assert.equal(pathOf(() => parseEngineConfig(base({ border: { mode: 'cinema' } }))), 'border.mode')
+  assert.equal(pathOf(() => parseEngineConfig(base({ border: { threshold: -0.01 } }))), 'border.threshold')
+  assert.equal(pathOf(() => parseEngineConfig(base({ border: { threshold: 0.51 } }))), 'border.threshold')
+  assert.equal(pathOf(() => parseEngineConfig(base({ border: { threshold: Number.NaN } }))), 'border.threshold')
+  assert.equal(pathOf(() => parseEngineConfig(base({ border: { blurRemovePx: -1 } }))), 'border.blurRemovePx')
+  assert.equal(pathOf(() => parseEngineConfig(base({ border: { blurRemovePx: 33 } }))), 'border.blurRemovePx')
+  assert.equal(pathOf(() => parseEngineConfig(base({ border: { blurRemovePx: 1.5 } }))), 'border.blurRemovePx')
+
+  assert.equal(pathOf(() => parseEngineConfig(base({ adjustment: 'auto' }))), 'config.adjustment')
+  assert.equal(pathOf(() => parseEngineConfig(base({ adjustment: { saturationGain: -0.1 } }))), 'adjustment.saturationGain')
+  assert.equal(pathOf(() => parseEngineConfig(base({ adjustment: { saturationGain: 5.1 } }))), 'adjustment.saturationGain')
+  assert.equal(pathOf(() => parseEngineConfig(base({ adjustment: { brightnessGain: Number.NaN } }))), 'adjustment.brightnessGain')
+  assert.equal(pathOf(() => parseEngineConfig(base({ adjustment: { brightnessGain: 5.1 } }))), 'adjustment.brightnessGain')
+  assert.equal(pathOf(() => parseEngineConfig(base({ adjustment: { taper: 0.49 } }))), 'adjustment.taper')
+  assert.equal(pathOf(() => parseEngineConfig(base({ adjustment: { taper: 3.01 } }))), 'adjustment.taper')
+  assert.equal(pathOf(() => parseEngineConfig(base({ adjustment: { brightness: -1 } }))), 'adjustment.brightness')
+  assert.equal(pathOf(() => parseEngineConfig(base({ adjustment: { brightness: 101 } }))), 'adjustment.brightness')
+  assert.equal(pathOf(() => parseEngineConfig(base({ adjustment: { temperature: 999 } }))), 'adjustment.temperature')
+  assert.equal(pathOf(() => parseEngineConfig(base({ adjustment: { temperature: 40001 } }))), 'adjustment.temperature')
+  assert.equal(pathOf(() => parseEngineConfig(base({ adjustment: { backlightThreshold: -1 } }))), 'adjustment.backlightThreshold')
+  assert.equal(pathOf(() => parseEngineConfig(base({ adjustment: { backlightThreshold: 101 } }))), 'adjustment.backlightThreshold')
+  assert.equal(pathOf(() => parseEngineConfig(base({ adjustment: { backlightColored: 0 } }))), 'adjustment.backlightColored')
 })

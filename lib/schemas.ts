@@ -22,7 +22,7 @@ export const PRESET_ID = /^[A-Za-z0-9_-]{1,64}$/
 export const activateBody = z.object({
   licenceKey: z.string().regex(LICENCE_KEY, 'must be 8-64 characters of A-Z, a-z, 0-9 or -'),
   fingerprint: z.string().regex(FINGERPRINT, 'must be 16-128 characters of A-Z, a-z, 0-9, _ or -'),
-  appVersion: z.string().max(32).optional()
+  appVersion: z.string().min(1).max(32).optional()
 }).strict()
 
 export const refreshBody = z.object({
@@ -36,9 +36,17 @@ export const refreshBody = z.object({
  * redeploying the server every time a tuning knob is added. Hence passthrough on
  * the payload while the envelope around it stays strict.
  */
-export const presetPayload = z.looseObject({
-  schemaVersion: z.number().int().min(1).optional()
-})
+export const MAX_PRESET_PAYLOAD_BYTES = 65536
+const encoder = new TextEncoder()
+
+export const presetPayload = z
+  .looseObject({
+    schemaVersion: z.number().int().min(1).optional()
+  })
+  .refine(
+    (value) => encoder.encode(JSON.stringify(value)).byteLength <= MAX_PRESET_PAYLOAD_BYTES,
+    `payload must not exceed ${MAX_PRESET_PAYLOAD_BYTES} bytes`
+  )
 
 export const putPresetBody = z.object({
   name: z.string().min(1).max(128),

@@ -55,15 +55,33 @@ export function createMemoryStorage (
       return [...bucket(activations, licenceKey).values()]
     },
 
-    async recordActivation ({ licenceKey, fingerprint, appVersion }) {
+    async claimActivation ({ licenceKey, fingerprint, appVersion }) {
+      const licence = licenceRows.get(licenceKey)
+      if (!licence) {
+        return { outcome: 'not_found', maxSeats: 0, seatCount: 0 }
+      }
+      if (licence.status !== 'active') {
+        return {
+          outcome: 'inactive',
+          licenceStatus: licence.status,
+          maxSeats: licence.maxSeats,
+          seatCount: 0
+        }
+      }
+
       const seats = bucket(activations, licenceKey)
       const now = new Date()
       const existing = seats.get(fingerprint)
       if (existing) {
         existing.lastSeen = now
-        if (appVersion) existing.appVersion = appVersion
-        return { created: false }
+        if (appVersion !== undefined && appVersion !== null) existing.appVersion = appVersion
+        return { outcome: 'existing', maxSeats: licence.maxSeats, seatCount: seats.size }
       }
+
+      if (seats.size >= licence.maxSeats) {
+        return { outcome: 'limit_reached', maxSeats: licence.maxSeats, seatCount: seats.size }
+      }
+
       seats.set(fingerprint, {
         licenceKey,
         fingerprint,
@@ -71,7 +89,7 @@ export function createMemoryStorage (
         firstSeen: now,
         lastSeen: now
       })
-      return { created: true }
+      return { outcome: 'created', maxSeats: licence.maxSeats, seatCount: seats.size }
     },
 
     async deleteActivation ({ licenceKey, fingerprint }) {

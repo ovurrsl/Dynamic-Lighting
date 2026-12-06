@@ -1,10 +1,14 @@
-import type { Metadata } from 'next'
+import type { Metadata, Viewport } from 'next'
 
 import './styles.css'
 
 export const metadata: Metadata = {
   title: 'AmbiFlux',
   description: 'Ekranı takip eden monitör arkası ambilight kontrol paneli'
+}
+
+export const viewport: Viewport = {
+  colorScheme: 'dark'
 }
 
 /**

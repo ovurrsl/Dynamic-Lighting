@@ -205,12 +205,12 @@ export function classicLayout (spec: ClassicLayoutSpec): LedRect[] {
   for (let i = 0; i < top; i++) {
     const stepX = (tr.x - tl.x - 2 * gapH) / top
     const stepY = (tr.y - tl.y) / top
-    const yMin = tl.y + stepY * i
+    const yMin = clampUnit(tl.y + stepY * i)
     rects.push({
       xMin: grow(tl.x + stepX * i + gapH, -1),
       xMax: grow(tl.x + stepX * (i + 1) + gapH, 1),
       yMin,
-      yMax: yMin + dh
+      yMax: clampUnit(yMin + dh)
     })
   }
 
@@ -218,9 +218,9 @@ export function classicLayout (spec: ClassicLayoutSpec): LedRect[] {
   for (let i = 0; i < right; i++) {
     const stepX = (br.x - tr.x) / right
     const stepY = (br.y - tr.y - 2 * gapV) / right
-    const xMax = tr.x + stepX * (i + 1)
+    const xMax = clampUnit(tr.x + stepX * (i + 1))
     rects.push({
-      xMin: xMax - dv,
+      xMin: clampUnit(xMax - dv),
       xMax,
       yMin: grow(tr.y + stepY * i + gapV, -1),
       yMax: grow(tr.y + stepY * (i + 1) + gapV, 1)
@@ -231,11 +231,11 @@ export function classicLayout (spec: ClassicLayoutSpec): LedRect[] {
   for (let i = bottom - 1; i >= 0; i--) {
     const stepX = (br.x - bl.x - 2 * gapH) / bottom
     const stepY = (br.y - bl.y) / bottom
-    const yMax = bl.y + stepY * i
+    const yMax = clampUnit(bl.y + stepY * i)
     rects.push({
       xMin: grow(bl.x + stepX * i + gapH, -1),
       xMax: grow(bl.x + stepX * (i + 1) + gapH, 1),
-      yMin: yMax - dh,
+      yMin: clampUnit(yMax - dh),
       yMax
     })
   }
@@ -244,10 +244,10 @@ export function classicLayout (spec: ClassicLayoutSpec): LedRect[] {
   for (let i = left - 1; i >= 0; i--) {
     const stepX = (bl.x - tl.x) / left
     const stepY = (bl.y - tl.y - 2 * gapV) / left
-    const xMin = tl.x + stepX * i
+    const xMin = clampUnit(tl.x + stepX * i)
     rects.push({
       xMin,
-      xMax: xMin + dv,
+      xMax: clampUnit(xMin + dv),
       yMin: grow(tl.y + stepY * i + gapV, -1),
       yMax: grow(tl.y + stepY * (i + 1) + gapV, 1)
     })
@@ -488,11 +488,26 @@ function validateClassic (spec: ClassicLayoutSpec): void {
   }
 
   // Each edge needs a step it can divide: two LEDs on an edge whose ends the
-  // edge gaps have crossed would run backwards.
+  // edge gaps have crossed would run backwards, and a pinched or crossed
+  // keystone edge leaves no positive span to divide.
+  const keystone = spec.keystone ?? NO_KEYSTONE
+  const { topLeft: tl, topRight: tr, bottomRight: br, bottomLeft: bl } = keystone
   const gapV = spec.edgeGap ?? LAYOUT_DEFAULTS.edgeGap
   const gapH = gapV / (spec.aspectRatio ?? LAYOUT_DEFAULTS.aspectRatio)
   if (2 * gapH >= 1 || 2 * gapV >= 1) {
     throw new RangeError(`layout: edgeGap ${gapV} leaves no edge to place LEDs along`)
+  }
+  if (spec.top > 0 && tr.x - tl.x - 2 * gapH <= 0) {
+    throw new RangeError('layout: top keystone span minus edgeGap leaves no positive horizontal step')
+  }
+  if (spec.right > 0 && br.y - tr.y - 2 * gapV <= 0) {
+    throw new RangeError('layout: right keystone span minus edgeGap leaves no positive vertical step')
+  }
+  if (spec.bottom > 0 && br.x - bl.x - 2 * gapH <= 0) {
+    throw new RangeError('layout: bottom keystone span minus edgeGap leaves no positive horizontal step')
+  }
+  if (spec.left > 0 && bl.y - tl.y - 2 * gapV <= 0) {
+    throw new RangeError('layout: left keystone span minus edgeGap leaves no positive vertical step')
   }
 }
 

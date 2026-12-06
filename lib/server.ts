@@ -50,6 +50,11 @@ export interface AppContext {
 function resolveLicenceKeys (config: AppConfig): LicenceKeys {
   if (config.licence.signingKey) {
     const privateKey = loadPrivateKey(config.licence.signingKey)
+    if (privateKey.asymmetricKeyType !== 'ed25519') {
+      throw new Error(
+        `LICENCE_SIGNING_KEY must be an ed25519 private key, got "${privateKey.asymmetricKeyType ?? 'unknown'}"`
+      )
+    }
     const publicKey = publicKeyFromPrivate(privateKey)
     return {
       privateKey,

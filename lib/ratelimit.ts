@@ -26,13 +26,31 @@ interface Window {
   resetAt: number
 }
 
+export const MAX_ENTRIES = 4096
+const SWEEP_THRESHOLD = 1024
+const SWEEP_INTERVAL_MS = 1000
+
 const windows = new Map<string, Window>()
+let lastSweepAt = 0
 
 /** Keeps the map from growing without bound on a long-lived process. */
-function sweep (now: number): void {
-  if (windows.size < 1024) return
+function sweep (now: number, force = false): void {
+  if (!force && (windows.size < SWEEP_THRESHOLD || now - lastSweepAt < SWEEP_INTERVAL_MS)) {
+    return
+  }
+  lastSweepAt = now
   for (const [key, window] of windows) {
     if (window.resetAt <= now) windows.delete(key)
+  }
+}
+
+function evictIfFull (now: number): void {
+  if (windows.size < MAX_ENTRIES) return
+  sweep(now, true)
+  while (windows.size >= MAX_ENTRIES) {
+    const oldestKey = windows.keys().next().value
+    if (oldestKey === undefined) break
+    windows.delete(oldestKey)
   }
 }
 
@@ -53,6 +71,8 @@ export function checkRateLimit (
 
   const existing = windows.get(key)
   if (!existing || existing.resetAt <= now) {
+    if (existing) windows.delete(key)
+    evictIfFull(now)
     const window: Window = { count: 1, resetAt: now + windowMs }
     windows.set(key, window)
     return {
@@ -78,6 +98,7 @@ export function checkRateLimit (
 /** Test seam. */
 export function resetRateLimits (): void {
   windows.clear()
+  lastSweepAt = 0
 }
 
 export function rateLimitHeaders (result: RateLimitResult): Record<string, string> {

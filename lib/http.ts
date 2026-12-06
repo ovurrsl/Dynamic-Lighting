@@ -61,18 +61,62 @@ export function validationError (error: ZodError): Response {
   return json({ error: 'validation_failed', problems }, 400)
 }
 
+export const DEFAULT_MAX_BODY_BYTES = 8192
+export const PRESET_MAX_BODY_BYTES = 65536
+
 /**
- * Parses a JSON body without letting malformed input become a 500.
+ * Parses a JSON body with a strict byte cap without letting malformed input
+ * become a 500.
  *
  * Fastify rejected bad JSON before a handler ran. Here `request.json()` throws,
  * and an unhandled throw in a route handler is a 500 - which would tell a client
  * author "the server is broken" when the truth is "your body is not JSON".
  */
-export async function readJsonBody (request: Request): Promise<
-  { ok: true, value: unknown } | { ok: false, response: Response }
-> {
+export async function readJsonBody (
+  request: Request,
+  maxBytes: number = DEFAULT_MAX_BODY_BYTES
+): Promise<{ ok: true, value: unknown } | { ok: false, response: Response }> {
+  const contentLength = request.headers.get('content-length')
+  if (contentLength !== null) {
+    const declared = Number(contentLength)
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      return { ok: false, response: apiError(413, 'payload_too_large') }
+    }
+  }
+
+  if (!request.body) {
+    return { ok: false, response: apiError(400, 'invalid_json') }
+  }
+
+  const reader = request.body.getReader()
+  const chunks: Uint8Array[] = []
+  let totalBytes = 0
+
   try {
-    return { ok: true, value: await request.json() }
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      totalBytes += value.byteLength
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => {})
+        return { ok: false, response: apiError(413, 'payload_too_large') }
+      }
+      chunks.push(value)
+    }
+  } catch {
+    return { ok: false, response: apiError(400, 'invalid_json') }
+  }
+
+  const combined = new Uint8Array(totalBytes)
+  let offset = 0
+  for (const chunk of chunks) {
+    combined.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+
+  try {
+    const text = new TextDecoder().decode(combined)
+    return { ok: true, value: JSON.parse(text) }
   } catch {
     return { ok: false, response: apiError(400, 'invalid_json') }
   }
@@ -82,20 +126,16 @@ export async function readJsonBody (request: Request): Promise<
  * The client address.
  *
  * TLS terminates in front of the app on both hosts, so the socket address is a
- * proxy and only a forwarded header carries the real client. Without this the
- * rate limiter would see every request as one client and protect nothing - the
- * same reason `trustProxy` defaulted on in the Fastify config.
- *
- * x-forwarded-for may be a comma-separated chain; the left-most entry is the
- * original client.
+ * proxy and only a trusted proxy header carries the real client. We ignore
+ * client-spoofable x-forwarded-for leftmost entries and prefer platform-set
+ * headers (`x-vercel-forwarded-for`, `x-real-ip`).
  */
 export function clientIp (request: Request): string {
-  const forwarded = request.headers.get('x-forwarded-for')
-  if (forwarded) {
-    const first = forwarded.split(',')[0]?.trim()
-    if (first) return first
-  }
-  return request.headers.get('x-real-ip')?.trim() ?? 'unknown'
+  const vercelIp = request.headers.get('x-vercel-forwarded-for')?.split(',')[0]?.trim()
+  if (vercelIp) return vercelIp
+  const realIp = request.headers.get('x-real-ip')?.trim()
+  if (realIp) return realIp
+  return 'unknown'
 }
 
 /**

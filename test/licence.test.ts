@@ -164,3 +164,48 @@ test('signToken rejects incomplete claims rather than minting a weak token', () 
   assert.throws(() => signToken(privateKey, claims({ ttlSeconds: 1.5 })), /ttlSeconds/)
   assert.throws(() => signToken(privateKey, claims({ graceSeconds: -1 })), /graceSeconds/)
 })
+
+test('verifyToken rejects oversized tokens and malformed claim types', () => {
+  const { privateKey, publicKey } = keys()
+  const oversized = `af1.${'a'.repeat(4096)}.sig`
+  assert.deepEqual(verifyToken(publicKey, oversized, NOW), {
+    ok: false,
+    reason: 'token_malformed'
+  })
+
+  const signCustom = (payload: Record<string, unknown>) => {
+    const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url')
+    const signature = crypto
+      .sign(null, Buffer.from(`af1.${encoded}`, 'ascii'), privateKey)
+      .toString('base64url')
+    return `af1.${encoded}.${signature}`
+  }
+
+  const basePayload = {
+    v: 1,
+    key: 'AF-TEST-0001',
+    fp: 'fingerprint-abcdef123456',
+    tier: 'pro',
+    features: ['hdr'],
+    iat: NOW,
+    exp: NOW + DAY,
+    grace: DAY
+  }
+
+  const badPayloads: Array<Record<string, unknown>> = [
+    { ...basePayload, key: '' },
+    { ...basePayload, key: 123 },
+    { ...basePayload, fp: '' },
+    { ...basePayload, tier: '' },
+    { ...basePayload, features: 'hdr' },
+    { ...basePayload, features: ['hdr', 42] },
+    { ...basePayload, grace: -1 }
+  ]
+
+  for (const payload of badPayloads) {
+    assert.deepEqual(verifyToken(publicKey, signCustom(payload), NOW), {
+      ok: false,
+      reason: 'payload_malformed'
+    })
+  }
+})

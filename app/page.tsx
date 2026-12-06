@@ -1,11 +1,17 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
-import { Toast } from '@heroui/react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Modal, Toast } from '@heroui/react'
 
 import { Activation } from '#components/Activation'
 import { ControlPanel } from '#components/ControlPanel'
-import { readStoredToken, refresh, storeToken, type LicenceGrant } from '#lib/client-api'
+import {
+  isTokenInvalidError,
+  readStoredToken,
+  refresh,
+  storeToken,
+  type LicenceGrant
+} from '#lib/client-api'
 
 /**
  * The panel shell. Was App.tsx + main.tsx under Vite; the StrictMode wrapper and
@@ -18,65 +24,87 @@ import { readStoredToken, refresh, storeToken, type LicenceGrant } from '#lib/cl
  */
 export default function Page () {
   const [grant, setGrant] = useState<LicenceGrant | null>(null)
-  const [isRestoring, setIsRestoring] = useState(true)
+  const [isRefreshing, setIsRefreshing] = useState(false)
   const [isActivating, setIsActivating] = useState(false)
+  const refreshAbortRef = useRef<AbortController | null>(null)
 
   const accept = useCallback((next: LicenceGrant) => {
+    refreshAbortRef.current?.abort()
     storeToken(next.token)
     setGrant(next)
     setIsActivating(false)
   }, [])
 
   /**
-   * Restores the stored session on load.
+   * Restores the stored session silently in the background on load.
    *
-   * The refresh is opportunistic and its failure is not fatal by design: the
-   * server accepts expired tokens, and the host it runs on sleeps when idle, so
-   * a slow or unreachable licence call must never be the reason a customer
-   * cannot open their own control panel. That is the same fail-open posture the
-   * engine takes.
+   * The refresh is opportunistic and non-blocking by design: the panel shell
+   * renders immediately (including during SSR), the server accepts expired
+   * tokens, and the host it runs on may sleep when idle. Only definitive
+   * rejection (401/403/404) clears the stored token; offline, timeout, 429,
+   * and 5xx failures leave it intact for the next visit.
    */
   useEffect(() => {
     const stored = readStoredToken()
-    if (stored === null) {
-      setIsRestoring(false)
-      return
-    }
+    if (stored === null) return
 
+    const controller = new AbortController()
+    refreshAbortRef.current = controller
     let cancelled = false
-    refresh(stored)
-      .then((next) => { if (!cancelled) accept(next) })
-      .catch(() => {
-        // A rejected refresh means the licence is genuinely gone (revoked, or
-        // the signing key rotated), so drop the token and ask again.
-        if (!cancelled) storeToken(null)
-      })
-      .finally(() => { if (!cancelled) setIsRestoring(false) })
+    setIsRefreshing(true)
 
-    return () => { cancelled = true }
-  }, [accept])
+    refresh(stored, { signal: controller.signal })
+      .then((next) => {
+        if (cancelled || controller.signal.aborted) return
+        storeToken(next.token)
+        setGrant(next)
+      })
+      .catch((error) => {
+        if (cancelled || controller.signal.aborted) return
+        // A 401/403/404 means the licence is genuinely gone (revoked, missing,
+        // or the signing key rotated), so drop the token. Transient failures
+        // keep the stored token so offline users are never locked out.
+        if (isTokenInvalidError(error)) storeToken(null)
+      })
+      .finally(() => {
+        if (!cancelled) setIsRefreshing(false)
+        if (refreshAbortRef.current === controller) refreshAbortRef.current = null
+      })
+
+    return () => {
+      cancelled = true
+      controller.abort()
+    }
+  }, [])
 
   /**
-   * Activation is no longer a gate.
-   *
-   * It used to be: no token meant the Activation screen and nothing else. That
-   * made a licence key the price of even looking at the panel, which is the wrong
-   * trade for a product whose panel is also its shop window - and it meant the
-   * owner got asked for a key to open their own app.
-   *
-   * Now the panel always opens and activation is something you go to. The licence
-   * still decides entitlements, because those are read from the signed token's
-   * `features` rather than from the fact that a screen was shown.
+   * Activation is a modal destination rather than a gate or route swap:
+   * ControlPanel stays mounted underneath so unsaved LayoutCard edits and
+   * DeviceCard state survive opening and closing the modal.
    */
   return (
     <>
       {/* Mounted once. HeroUI v3 has no provider, but toasts need this. */}
       <Toast.Provider />
-      {isRestoring
-        ? <div className="flex min-h-dvh items-center justify-center text-sm text-muted">Yükleniyor…</div>
-        : isActivating
-          ? <Activation onActivated={accept} onCancel={() => setIsActivating(false)} />
-          : <ControlPanel grant={grant} onActivate={() => setIsActivating(true)} />}
+      <ControlPanel
+        grant={grant}
+        isRefreshing={isRefreshing}
+        token={grant?.token ?? null}
+        onActivate={() => setIsActivating(true)}
+      />
+      <Modal isOpen={isActivating} onOpenChange={setIsActivating}>
+        <Modal.Backdrop>
+          <Modal.Container placement="auto">
+            <Modal.Dialog className="sm:max-w-md">
+              <Modal.CloseTrigger />
+              <Activation
+                onActivated={accept}
+                onCancel={() => setIsActivating(false)}
+              />
+            </Modal.Dialog>
+          </Modal.Container>
+        </Modal.Backdrop>
+      </Modal>
     </>
   )
 }

@@ -1,8 +1,12 @@
 import { manifest, type ChannelName } from '#data/updates'
+import { enforceRateLimit } from '#lib/auth'
 import { apiError, json, validationError, withErrorHandling } from '#lib/http'
 import { updatesQuery } from '#lib/schemas'
 
 export const updatesManifest = withErrorHandling(async (request: Request) => {
+  const limited = enforceRateLimit(request, 'updates:manifest')
+  if (limited) return limited
+
   const url = new URL(request.url)
   const raw = url.searchParams.get('channel')
   const parsed = updatesQuery.safeParse(raw === null ? {} : { channel: raw })

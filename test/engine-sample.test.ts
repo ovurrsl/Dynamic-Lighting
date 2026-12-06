@@ -904,3 +904,30 @@ test('a histogram tie goes to the bin that reached the count first (.h:597, stri
   const out = sampleAll(sampler(FULL_FRAME, 10, 10), g, 'dominant')
   assertLed(out, 0, [f(0.2), f(0.3), f(0.4)], 1e-6)
 })
+
+test('dominant skips non-finite pixels so NaN/Infinity never lands in bin 0 or poisons its mean', () => {
+  const s = sampler(FULL_FRAME, 10, 10)
+  // 99 black pixels + 1 NaN pixel: previously NaN mapped to bin 0 via `NaN << 10 === 0`
+  // and turned bin 0's average into NaN.
+  for (const poison of [
+    [Number.NaN, Number.NaN, Number.NaN],
+    [Number.NaN, 0, 0],
+    [0, Number.NaN, 0],
+    [0, 0, Number.NaN],
+    [Number.POSITIVE_INFINITY, 0, 0],
+    [Number.NEGATIVE_INFINITY, 0, 0]
+  ] as const) {
+    const g = grid(10, 10, (x, y) => (x === 0 && y === 0 ? poison : [0, 0, 0]))
+    for (const mode of ['dominant', 'unicolorDominant'] as const) {
+      assert.deepEqual(led(sampleAll(s, g, mode), 0), [0, 0, 0], `${mode} with ${poison.join(',')}`)
+    }
+  }
+
+  // Majority NaN pixels still yields the modal finite colour, and all-NaN yields black.
+  const mostlyNan = grid(10, 10, (x, y) => (y < 7 ? [Number.NaN, 0, 0] : [0.25, 0.5, 0.75]))
+  assert.deepEqual(led(sampleAll(s, mostlyNan, 'dominant'), 0), [0.25, 0.5, 0.75])
+
+  const allNan = solid(Number.NaN, Number.NaN, Number.NaN, 10, 10)
+  assert.deepEqual(led(sampleAll(s, allNan, 'dominant'), 0), [0, 0, 0])
+  assert.deepEqual(led(sampleAll(s, solid(0.25, 0.5, 0.75, 10, 10), 'dominant'), 0), [0.25, 0.5, 0.75])
+})

@@ -1,6 +1,12 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 
-import type { Activation, Licence, Preset, Storage } from '#lib/storage/types'
+import type {
+  Activation,
+  ClaimActivationOutcome,
+  Licence,
+  Preset,
+  Storage
+} from '#lib/storage/types'
 
 /**
  * Supabase (Postgres) storage.
@@ -47,6 +53,26 @@ interface PresetRow {
   updated_at: string
 }
 
+interface ClaimActivationRow {
+  outcome: ClaimActivationOutcome
+  licence_status: string | null
+  max_seats: number
+  seat_count: number
+}
+
+const SUPABASE_TIMEOUT_MS = 5000
+
+function fetchWithTimeout (
+  input: Parameters<typeof fetch>[0],
+  init?: Parameters<typeof fetch>[1]
+): Promise<Response> {
+  const timeoutSignal = AbortSignal.timeout(SUPABASE_TIMEOUT_MS)
+  const signal = init?.signal
+    ? AbortSignal.any([init.signal, timeoutSignal])
+    : timeoutSignal
+  return fetch(input, { ...init, signal })
+}
+
 export function createSupabaseStorage (options: SupabaseStorageOptions): Storage {
   let client: SupabaseClient | null = null
 
@@ -60,6 +86,9 @@ export function createSupabaseStorage (options: SupabaseStorageOptions): Storage
         // will never have.
         persistSession: false,
         autoRefreshToken: false
+      },
+      global: {
+        fetch: fetchWithTimeout
       }
     })
     return client
@@ -76,12 +105,12 @@ export function createSupabaseStorage (options: SupabaseStorageOptions): Storage
 
     async ping () {
       const db = await getClient()
-      // head:true sends the query but asks for no rows back, which is the
-      // cheapest thing that still proves the database answered rather than just
-      // the API gateway.
+      // Limit to 1 row without count:'exact' so readiness proves DB reachability
+      // without scanning the full licences table.
       const { error } = await db
         .from('licences')
-        .select('licence_key', { head: true, count: 'exact' })
+        .select('licence_key')
+        .limit(1)
       if (error) throw new Error(`supabase ping failed: ${error.message}`)
       return true
     },
@@ -130,26 +159,32 @@ export function createSupabaseStorage (options: SupabaseStorageOptions): Storage
     },
 
     /**
-     * One round trip, one statement, genuinely atomic.
+     * One round trip, one transaction, genuinely atomic.
      *
-     * The MySQL version read `affectedRows` (1 for an insert, 2 for an update) to
-     * tell a new seat from a returning one. PostgREST cannot express "upsert and
-     * report which arm ran", and doing it as upsert-then-select reintroduces the
-     * race the seat-limit check exists to avoid: two simultaneous activations
-     * would both see a free seat. So the logic lives in the record_activation
-     * SQL function, which returns `xmax = 0` - the Postgres equivalent of that
-     * affectedRows trick.
+     * claim_activation locks the parent licences row FOR UPDATE, updates an
+     * existing seat or enforces max_seats before inserting a new seat, avoiding
+     * both the TOCTOU seat race on /activate and seat-cap bypass on /refresh.
      */
-    async recordActivation ({ licenceKey, fingerprint, appVersion }) {
+    async claimActivation ({ licenceKey, fingerprint, appVersion }) {
       const db = await getClient()
-      const { data, error } = await db.rpc('record_activation', {
-        p_licence_key: licenceKey,
-        p_fingerprint: fingerprint,
-        p_app_version: appVersion ?? null
-      })
+      const { data, error } = await db
+        .rpc('claim_activation', {
+          p_licence_key: licenceKey,
+          p_fingerprint: fingerprint,
+          p_app_version: appVersion ?? null
+        })
+        .returns<ClaimActivationRow[]>()
 
-      if (error) throw new Error(`recordActivation failed: ${error.message}`)
-      return { created: data === true }
+      if (error) throw new Error(`claimActivation failed: ${error.message}`)
+      const row = Array.isArray(data) ? data[0] : (data as ClaimActivationRow | null)
+      if (!row) throw new Error('claimActivation returned no row')
+
+      return {
+        outcome: row.outcome,
+        licenceStatus: row.licence_status ?? undefined,
+        maxSeats: row.max_seats,
+        seatCount: row.seat_count
+      }
     },
 
     async deleteActivation ({ licenceKey, fingerprint }) {

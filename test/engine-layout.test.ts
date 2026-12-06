@@ -17,6 +17,7 @@ import {
   type Corner,
   type Keystone
 } from '#lib/engine/layout'
+import { createSampler } from '#lib/engine/sample'
 import type { LedRect } from '#lib/engine/types'
 
 const EPS = 1e-9
@@ -415,4 +416,55 @@ test('cornerIndex names the first LED of each edge, and CORNERS lists them in st
   assert.equal(cornerIndex(noRight, 'bottom-right'), 35)
   assert.equal(classicLayout(noRight).length, 89)
   assert.deepEqual(classicLayout({ ...noRight, start: 'bottom-right' })[0], classicLayout(noRight)[35])
+})
+
+test('keystone with depth near the frame edge clamps all coordinates to [0, 1] so createSampler never throws', () => {
+  const cases: Keystone[] = [
+    // Top edge pushed near the bottom; yMin + dh would exceed 1 without clamping.
+    { ...NO_KEYSTONE, topLeft: { x: 0, y: 0.94 }, topRight: { x: 1, y: 0.94 } },
+    // Right edge pushed near the left; xMax - dv would be < 0 without clamping.
+    { ...NO_KEYSTONE, topRight: { x: 0.05, y: 0 }, bottomRight: { x: 0.05, y: 1 } },
+    // Bottom edge pushed near the top; yMax - dh would be < 0 without clamping.
+    { ...NO_KEYSTONE, bottomLeft: { x: 0, y: 0.05 }, bottomRight: { x: 1, y: 0.05 } },
+    // Left edge pushed near the right; xMin + dv would exceed 1 without clamping.
+    { ...NO_KEYSTONE, topLeft: { x: 0.95, y: 0 }, bottomLeft: { x: 0.95, y: 1 } }
+  ]
+
+  for (const keystone of cases) {
+    const rects = classicLayout({ ...REFERENCE_LAYOUT, keystone })
+    for (const r of rects) {
+      assert.ok(r.xMin >= 0 && r.xMax <= 1 && r.yMin >= 0 && r.yMax <= 1, `out of bounds: ${key(r)}`)
+      assert.ok(r.xMin <= r.xMax && r.yMin <= r.yMax, `inverted rect: ${key(r)}`)
+    }
+    assert.doesNotThrow(() => createSampler({ layout: rects, width: 64, height: 36 }))
+  }
+})
+
+test('rejects keystone + edgeGap combinations that leave a non-positive step along an active edge', () => {
+  // Narrow top span (0.1) with 2 * gapH (0.225) leaves stepX < 0.
+  assert.throws(() => classicLayout({
+    ...REFERENCE_LAYOUT,
+    edgeGap: 0.2,
+    aspectRatio: 16 / 9,
+    keystone: { ...NO_KEYSTONE, topLeft: { x: 0.4, y: 0 }, topRight: { x: 0.5, y: 0 } }
+  }), RangeError)
+
+  // Narrow right span (0.2) with 2 * edgeGap (0.4) leaves stepY < 0.
+  assert.throws(() => classicLayout({
+    ...REFERENCE_LAYOUT,
+    edgeGap: 0.2,
+    keystone: { ...NO_KEYSTONE, topRight: { x: 1, y: 0.4 }, bottomRight: { x: 1, y: 0.6 } }
+  }), RangeError)
+
+  // Crossed bottom corners (br.x <= bl.x) leaves stepX <= 0.
+  assert.throws(() => classicLayout({
+    ...REFERENCE_LAYOUT,
+    keystone: { ...NO_KEYSTONE, bottomLeft: { x: 0.6, y: 1 }, bottomRight: { x: 0.4, y: 1 } }
+  }), RangeError)
+
+  // Zero-span left edge leaves stepY === 0.
+  assert.throws(() => classicLayout({
+    ...REFERENCE_LAYOUT,
+    keystone: { ...NO_KEYSTONE, topLeft: { x: 0, y: 0.5 }, bottomLeft: { x: 0, y: 0.5 } }
+  }), RangeError)
 })

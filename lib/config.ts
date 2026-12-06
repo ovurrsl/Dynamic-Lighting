@@ -19,9 +19,53 @@ export interface AppConfig {
 
 function int (value: string | undefined, fallback: number): number {
   if (value === undefined || value === '') return fallback
-  const parsed = Number(value)
-  if (!Number.isFinite(parsed)) throw new Error(`expected a number, got "${value}"`)
+  const trimmed = value.trim()
+  const parsed = trimmed === '' ? Number.NaN : Number(trimmed)
+  if (!Number.isInteger(parsed)) throw new Error(`expected an integer, got "${value}"`)
   return parsed
+}
+
+function validateSupabaseUrl (rawUrl: string, isProduction: boolean): string | null {
+  let parsed: URL
+  try {
+    parsed = new URL(rawUrl)
+  } catch {
+    return `SUPABASE_URL is not a valid URL: "${rawUrl}"`
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    return `SUPABASE_URL must use http or https, got "${parsed.protocol}"`
+  }
+  if (isProduction && parsed.protocol !== 'https:') {
+    return 'SUPABASE_URL must use https in production'
+  }
+  return null
+}
+
+function validateServiceRoleKey (key: string): string | null {
+  if (key.startsWith('sb_publishable_')) {
+    return 'SUPABASE_SERVICE_ROLE_KEY must not be a publishable (sb_publishable_) key'
+  }
+  if (key.startsWith('eyJ')) {
+    const parts = key.split('.')
+    if (parts.length !== 3) {
+      return 'SUPABASE_SERVICE_ROLE_KEY does not look like a valid Supabase JWT'
+    }
+    try {
+      const payload = JSON.parse(Buffer.from(parts[1]!, 'base64url').toString('utf8')) as {
+        role?: unknown
+      }
+      if (typeof payload?.role === 'string' && payload.role !== 'service_role') {
+        return `SUPABASE_SERVICE_ROLE_KEY has JWT role "${payload.role}", expected "service_role"`
+      }
+    } catch {
+      return 'SUPABASE_SERVICE_ROLE_KEY does not look like a valid Supabase JWT'
+    }
+    return null
+  }
+  if (!key.startsWith('sb_')) {
+    return 'SUPABASE_SERVICE_ROLE_KEY does not look like a Supabase key; check you did not paste the anon key or the database password'
+  }
+  return null
 }
 
 function list (value: string | undefined): string[] {
@@ -64,10 +108,18 @@ export function loadConfig (env: EnvLike = process.env): AppConfig {
     errors.push(`STORAGE must be "memory" or "supabase", got "${driver}"`)
   }
   if (driver === 'supabase') {
-    if (!supabaseUrl) errors.push('SUPABASE_URL is required when STORAGE=supabase')
-    if (!serviceRoleKey) errors.push('SUPABASE_SERVICE_ROLE_KEY is required when STORAGE=supabase')
-    if (serviceRoleKey && /^eyJ/.test(serviceRoleKey) === false && serviceRoleKey.startsWith('sb_') === false) {
-      errors.push('SUPABASE_SERVICE_ROLE_KEY does not look like a Supabase key; check you did not paste the anon key or the database password')
+    if (!supabaseUrl) {
+      errors.push('SUPABASE_URL is required when STORAGE=supabase')
+    } else {
+      const urlProblem = validateSupabaseUrl(supabaseUrl, isProduction)
+      if (urlProblem) errors.push(urlProblem)
+    }
+
+    if (!serviceRoleKey) {
+      errors.push('SUPABASE_SERVICE_ROLE_KEY is required when STORAGE=supabase')
+    } else {
+      const keyProblem = validateServiceRoleKey(serviceRoleKey)
+      if (keyProblem) errors.push(keyProblem)
     }
   }
   if (isProduction && driver === 'memory') {
@@ -105,6 +157,12 @@ export function loadConfig (env: EnvLike = process.env): AppConfig {
   if (config && config.licence.ttlSeconds <= 0) {
     errors.push('LICENCE_TTL_DAYS must be positive')
   }
+  if (config && config.rateLimit.max <= 0) {
+    errors.push('RATE_LIMIT_MAX must be positive')
+  }
+  if (config && config.rateLimit.windowMs <= 0) {
+    errors.push('RATE_LIMIT_WINDOW_MS must be positive')
+  }
 
   if (errors.length > 0 || !config) {
     throw new Error(`Invalid configuration:\n  - ${errors.join('\n  - ')}`)
@@ -124,8 +182,7 @@ export function loadConfig (env: EnvLike = process.env): AppConfig {
  * validates, and if configuration is broken every later request on that instance
  * gets the same error with the same list of problems - loudly and in the logs -
  * rather than a different partial failure each time. /readyz reports it directly
- * so an operator can see what is wrong without reading a stack trace, and
- * scripts/check-env.mjs catches it at build time on both hosts.
+ * so an operator can see what is wrong without reading a stack trace.
  */
 let cached: { config: AppConfig } | { error: Error } | null = null
 

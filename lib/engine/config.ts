@@ -1,4 +1,10 @@
 import {
+  ADJUSTMENT_DEFAULTS,
+  TEMPERATURE_MAX,
+  TEMPERATURE_MIN
+} from '#lib/engine/adjust'
+import { BORDER_MODES, type BorderMode } from '#lib/engine/border'
+import {
   CORNERS,
   MATRIX_REFERENCE,
   REFERENCE_LAYOUT,
@@ -13,8 +19,13 @@ import {
   type Keystone,
   type MatrixLayoutSpec
 } from '#lib/engine/layout'
-import { COLOR_ORDERS, DEFAULT_COLOR_ORDER, type ColorOrder } from '#lib/engine/order'
+import { COLOR_ORDERS, DEFAULT_COLOR_ORDER, parseOverrideIndex, type ColorOrder } from '#lib/engine/order'
+import { SAMPLE_MODES, type SampleMode } from '#lib/engine/sample'
+import type { SmoothingMode } from '#lib/engine/smooth'
 import type { LedRect } from '#lib/engine/types'
+
+export { ADJUSTMENT_DEFAULTS }
+export const SMOOTHING_MODES: readonly SmoothingMode[] = Object.freeze(['linear', 'decay', 'asymmetric'])
 
 /**
  * The engine's configuration: what the user's rig actually is.
@@ -44,11 +55,39 @@ export interface ColorOrderConfig {
   overrides?: Record<number, ColorOrder>
 }
 
+export interface SmoothingConfig {
+  mode?: SmoothingMode
+  settlingMs?: number
+  decay?: number
+  dither?: boolean
+}
+
+export interface BorderConfig {
+  enabled?: boolean
+  mode?: BorderMode
+  threshold?: number
+  blurRemovePx?: number
+}
+
+export interface AdjustmentConfig {
+  saturationGain?: number
+  brightnessGain?: number
+  taper?: number
+  brightness?: number
+  temperature?: number
+  backlightThreshold?: number
+  backlightColored?: boolean
+}
+
 export interface EngineConfig {
   layout: LayoutConfig
   /** LEDs that are wired but must never light. */
   blacklist: BlacklistRange[]
   colorOrder: ColorOrderConfig
+  sampleMode?: SampleMode
+  smoothing?: SmoothingConfig
+  border?: BorderConfig
+  adjustment?: AdjustmentConfig
 }
 
 /** The reference rig: the 108-LED frame on the 27" panel, wired rgb. */
@@ -117,16 +156,27 @@ function fraction (value: unknown, path: string): number {
   return value
 }
 
+function boundedNumber (value: unknown, path: string, min: number, max: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
+    throw new ConfigError(path, `must be a finite number in ${min}..${max}, got ${describe(value)}`)
+  }
+  return value
+}
+
 function boolean (value: unknown, path: string): boolean {
   if (typeof value !== 'boolean') throw new ConfigError(path, `must be a boolean, got ${describe(value)}`)
   return value
 }
 
-function corner (value: unknown, path: string): Corner {
-  if (typeof value !== 'string' || !CORNERS.includes(value as Corner)) {
-    throw new ConfigError(path, `must be one of ${CORNERS.join(', ')}, got ${describe(value)}`)
+function enumValue<T extends string> (value: unknown, path: string, allowed: readonly T[]): T {
+  if (typeof value !== 'string' || !allowed.includes(value as T)) {
+    throw new ConfigError(path, `must be one of ${allowed.join(', ')}, got ${describe(value)}`)
   }
-  return value as Corner
+  return value as T
+}
+
+function corner (value: unknown, path: string): Corner {
+  return enumValue(value, path, CORNERS)
 }
 
 function optional<T> (value: unknown, path: string, read: (v: unknown, p: string) => T): T | undefined {
@@ -215,10 +265,55 @@ function readMatrix (raw: Obj): MatrixLayoutSpec {
 }
 
 function readColorOrderName (value: unknown, path: string): ColorOrder {
-  if (typeof value !== 'string' || !COLOR_ORDERS.includes(value as ColorOrder)) {
-    throw new ConfigError(path, `must be one of ${COLOR_ORDERS.join(', ')}, got ${describe(value)}`)
-  }
-  return value as ColorOrder
+  return enumValue(value, path, COLOR_ORDERS)
+}
+
+function readSmoothing (value: unknown): SmoothingConfig {
+  const raw = object(value, 'config.smoothing')
+  const out: SmoothingConfig = {}
+  const mode = optional(raw.mode, 'smoothing.mode', (v, p) => enumValue(v, p, SMOOTHING_MODES))
+  if (mode !== undefined) out.mode = mode
+  const settlingMs = optional(raw.settlingMs, 'smoothing.settlingMs', (v, p) => boundedNumber(v, p, 0, 5000))
+  if (settlingMs !== undefined) out.settlingMs = settlingMs
+  const decay = optional(raw.decay, 'smoothing.decay', (v, p) => boundedNumber(v, p, 1, 50))
+  if (decay !== undefined) out.decay = decay
+  const dither = optional(raw.dither, 'smoothing.dither', boolean)
+  if (dither !== undefined) out.dither = dither
+  return out
+}
+
+function readBorder (value: unknown): BorderConfig {
+  const raw = object(value, 'config.border')
+  const out: BorderConfig = {}
+  const enabled = optional(raw.enabled, 'border.enabled', boolean)
+  if (enabled !== undefined) out.enabled = enabled
+  const mode = optional(raw.mode, 'border.mode', (v, p) => enumValue(v, p, BORDER_MODES))
+  if (mode !== undefined) out.mode = mode
+  const threshold = optional(raw.threshold, 'border.threshold', (v, p) => boundedNumber(v, p, 0, 0.5))
+  if (threshold !== undefined) out.threshold = threshold
+  const blurRemovePx = optional(raw.blurRemovePx, 'border.blurRemovePx', (v, p) => integer(v, p, 0, 32))
+  if (blurRemovePx !== undefined) out.blurRemovePx = blurRemovePx
+  return out
+}
+
+function readAdjustment (value: unknown): AdjustmentConfig {
+  const raw = object(value, 'config.adjustment')
+  const out: AdjustmentConfig = {}
+  const saturationGain = optional(raw.saturationGain, 'adjustment.saturationGain', (v, p) => boundedNumber(v, p, 0, 5))
+  if (saturationGain !== undefined) out.saturationGain = saturationGain
+  const brightnessGain = optional(raw.brightnessGain, 'adjustment.brightnessGain', (v, p) => boundedNumber(v, p, 0, 5))
+  if (brightnessGain !== undefined) out.brightnessGain = brightnessGain
+  const taper = optional(raw.taper, 'adjustment.taper', (v, p) => boundedNumber(v, p, 0.5, 3))
+  if (taper !== undefined) out.taper = taper
+  const brightness = optional(raw.brightness, 'adjustment.brightness', (v, p) => boundedNumber(v, p, 0, 100))
+  if (brightness !== undefined) out.brightness = brightness
+  const temperature = optional(raw.temperature, 'adjustment.temperature', (v, p) => boundedNumber(v, p, TEMPERATURE_MIN, TEMPERATURE_MAX))
+  if (temperature !== undefined) out.temperature = temperature
+  const backlightThreshold = optional(raw.backlightThreshold, 'adjustment.backlightThreshold', (v, p) => boundedNumber(v, p, 0, 100))
+  if (backlightThreshold !== undefined) out.backlightThreshold = backlightThreshold
+  const backlightColored = optional(raw.backlightColored, 'adjustment.backlightColored', boolean)
+  if (backlightColored !== undefined) out.backlightColored = backlightColored
+  return out
 }
 
 /**
@@ -256,8 +351,8 @@ export function parseEngineConfig (value: unknown): EngineConfig {
     const overridesRaw = object(colorOrderRaw.overrides, 'colorOrder.overrides')
     const overrides: Record<number, ColorOrder> = {}
     for (const [at, order] of Object.entries(overridesRaw)) {
-      const led = Number(at)
-      if (!Number.isInteger(led) || led < 0) {
+      const led = parseOverrideIndex(at)
+      if (led === null) {
         throw new ConfigError(`colorOrder.overrides.${at}`, 'must be keyed by a non-negative LED index')
       }
       overrides[led] = readColorOrderName(order, `colorOrder.overrides.${at}`)
@@ -266,6 +361,18 @@ export function parseEngineConfig (value: unknown): EngineConfig {
   }
 
   const config: EngineConfig = { layout, blacklist, colorOrder }
+  if (raw.sampleMode !== undefined) {
+    config.sampleMode = enumValue(raw.sampleMode, 'sampleMode', SAMPLE_MODES)
+  }
+  if (raw.smoothing !== undefined) {
+    config.smoothing = readSmoothing(raw.smoothing)
+  }
+  if (raw.border !== undefined) {
+    config.border = readBorder(raw.border)
+  }
+  if (raw.adjustment !== undefined) {
+    config.adjustment = readAdjustment(raw.adjustment)
+  }
 
   // The generators own their rules; ask them. A layout that cannot be built is
   // a config error with the generator's own message, which names the knob.

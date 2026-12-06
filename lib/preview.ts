@@ -11,11 +11,13 @@ import { LAYOUT_DEFAULTS } from '#lib/engine/layout'
 /** Width / height to frame the layout at, so every preview frames it the same. */
 export function frameAspect (layout: LayoutConfig): number {
   if (layout.kind === 'matrix') {
-    return Math.max(layout.columns, 1) / Math.max(layout.rows, 1)
+    const columns = Number.isFinite(layout.columns) ? Math.max(layout.columns, 1) : 1
+    const rows = Number.isFinite(layout.rows) ? Math.max(layout.rows, 1) : 1
+    return columns / rows
   }
   const given = layout.aspectRatio ?? LAYOUT_DEFAULTS.aspectRatio
-  // A zero or negative ratio would make the drawing height zero or flip it.
-  return given > 0 ? given : LAYOUT_DEFAULTS.aspectRatio
+  // A zero, negative or non-finite ratio would make the drawing height zero, flip it, or produce NaN.
+  return Number.isFinite(given) && given > 0 ? given : LAYOUT_DEFAULTS.aspectRatio
 }
 
 /**

@@ -1,9 +1,49 @@
 import { enforceRateLimit } from '#lib/auth'
+import type { AppConfig } from '#lib/config'
 import { issueGrant } from '#lib/grant'
 import { apiError, json, readJsonBody, validationError, withErrorHandling } from '#lib/http'
 import { verifyToken } from '#lib/licence'
 import { activateBody, refreshBody } from '#lib/schemas'
-import { getContext } from '#lib/server'
+import { getContext, type LicenceKeys } from '#lib/server'
+import type { Storage } from '#lib/storage/types'
+
+async function claimAndIssueGrant ({
+  storage,
+  licenceKeys,
+  config,
+  licenceKey,
+  fingerprint,
+  appVersion
+}: {
+  storage: Storage
+  licenceKeys: LicenceKeys
+  config: AppConfig
+  licenceKey: string
+  fingerprint: string
+  appVersion?: string | null
+}): Promise<Response> {
+  const licence = await storage.getLicence(licenceKey)
+  if (!licence) return apiError(404, 'licence_not_found')
+  if (licence.status !== 'active') {
+    return apiError(403, 'licence_inactive', { status: licence.status })
+  }
+
+  const claim = await storage.claimActivation({ licenceKey, fingerprint, appVersion })
+  if (claim.outcome === 'not_found') return apiError(404, 'licence_not_found')
+  if (claim.outcome === 'inactive') {
+    return apiError(403, 'licence_inactive', { status: claim.licenceStatus ?? 'inactive' })
+  }
+  if (claim.outcome === 'limit_reached') {
+    return apiError(403, 'seat_limit_reached', {
+      seats: { used: claim.seatCount, max: claim.maxSeats }
+    })
+  }
+
+  return json({
+    ...issueGrant(licenceKeys, config, licence, fingerprint),
+    seats: { used: claim.seatCount, max: claim.maxSeats }
+  })
+}
 
 export const activate = withErrorHandling(async (request: Request) => {
   const limited = enforceRateLimit(request, 'licence:activate')
@@ -18,29 +58,13 @@ export const activate = withErrorHandling(async (request: Request) => {
   const { licenceKey, fingerprint, appVersion } = parsed.data
   const { storage, licenceKeys, config } = getContext()
 
-  const licence = await storage.getLicence(licenceKey)
-  if (!licence) return apiError(404, 'licence_not_found')
-  if (licence.status !== 'active') {
-    return apiError(403, 'licence_inactive', { status: licence.status })
-  }
-
-  // Record first, then enforce the seat cap, then roll back if we pushed it over.
-  // Counting before inserting would let two simultaneous activations both see a
-  // free seat and both take it. This is why recordActivation has to decide
-  // `created` atomically with the write - see the record_activation SQL function.
-  const { created } = await storage.recordActivation({ licenceKey, fingerprint, appVersion })
-  const activations = await storage.listActivations(licenceKey)
-
-  if (created && activations.length > licence.maxSeats) {
-    await storage.deleteActivation({ licenceKey, fingerprint })
-    return apiError(403, 'seat_limit_reached', {
-      seats: { used: licence.maxSeats, max: licence.maxSeats }
-    })
-  }
-
-  return json({
-    ...issueGrant(licenceKeys, config, licence, fingerprint),
-    seats: { used: activations.length, max: licence.maxSeats }
+  return claimAndIssueGrant({
+    storage,
+    licenceKeys,
+    config,
+    licenceKey,
+    fingerprint,
+    appVersion
   })
 })
 
@@ -66,19 +90,11 @@ export const refresh = withErrorHandling(async (request: Request) => {
   if (!result.ok) return apiError(401, result.reason)
 
   const { key: licenceKey, fp: fingerprint } = result.payload
-  const licence = await storage.getLicence(licenceKey)
-
-  if (!licence) return apiError(404, 'licence_not_found')
-  if (licence.status !== 'active') {
-    return apiError(403, 'licence_inactive', { status: licence.status })
-  }
-
-  // A refresh is also a heartbeat: it is how last_seen stays current.
-  await storage.recordActivation({ licenceKey, fingerprint })
-  const activations = await storage.listActivations(licenceKey)
-
-  return json({
-    ...issueGrant(licenceKeys, config, licence, fingerprint),
-    seats: { used: activations.length, max: licence.maxSeats }
+  return claimAndIssueGrant({
+    storage,
+    licenceKeys,
+    config,
+    licenceKey,
+    fingerprint
   })
 })

@@ -2,32 +2,49 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  Alert,
   Button,
   Card,
+  Disclosure,
   Label,
   ListBox,
   NumberField,
   Select,
   Slider,
-  Surface,
   Switch
 } from '@heroui/react'
 
 import { LedFrame } from '#components/LedFrame'
 import { clearStoredConfig, loadStoredConfig, storeConfig } from '#lib/config-store'
+import { TEMPERATURE_MAX, TEMPERATURE_MIN } from '#lib/engine/adjust'
+import { BORDER_DEFAULTS, BORDER_MODES, type BorderMode } from '#lib/engine/border'
 import {
+  ADJUSTMENT_DEFAULTS,
   DEFAULT_ENGINE_CONFIG,
   MATRIX_ENGINE_CONFIG,
+  SMOOTHING_MODES,
   parseEngineConfig,
   resolveLayout,
+  type AdjustmentConfig,
+  type BorderConfig,
   type EngineConfig,
-  type LayoutConfig
+  type LayoutConfig,
+  type SmoothingConfig
 } from '#lib/engine/config'
-import { CORNERS, LAYOUT_DEFAULTS, type Corner } from '#lib/engine/layout'
-import { COLOR_ORDERS, type ColorOrder } from '#lib/engine/order'
-import { frameAspect, wireOrderColor } from '#lib/preview'
+import {
+  CORNERS,
+  LAYOUT_DEFAULTS,
+  NO_KEYSTONE,
+  type BlacklistRange,
+  type Corner,
+  type Keystone
+} from '#lib/engine/layout'
+import { COLOR_ORDERS, deriveColorOrder, type ColorOrder, type SeenChannel } from '#lib/engine/order'
+import { SAMPLE_MODES, type SampleMode } from '#lib/engine/sample'
+import type { SmoothingMode } from '#lib/engine/smooth'
 import type { LedRect } from '#lib/engine/types'
 import { fetchConfig, saveConfig } from '#lib/extension-client'
+import { frameAspect, wireOrderColor } from '#lib/preview'
 
 /**
  * The layout editor: which LED looks where.
@@ -51,6 +68,13 @@ const CORNER_LABEL: Record<Corner, string> = {
   'bottom-left': 'sol alt'
 }
 
+const KEYSTONE_CORNER_LABEL: ReadonlyArray<{ key: keyof Keystone; label: string }> = [
+  { key: 'topLeft', label: 'Sol üst' },
+  { key: 'topRight', label: 'Sağ üst' },
+  { key: 'bottomRight', label: 'Sağ alt' },
+  { key: 'bottomLeft', label: 'Sol alt' }
+]
+
 /** Hyperion's names read as the ORDER OF THE WIRE, which is the output spelling. */
 const ORDER_LABEL: Record<ColorOrder, string> = {
   rgb: 'RGB (standart WS2812B)',
@@ -61,24 +85,73 @@ const ORDER_LABEL: Record<ColorOrder, string> = {
   bgr: 'BGR'
 }
 
+const SEEN_CHANNEL_LABEL: ReadonlyArray<{ channel: SeenChannel; label: string }> = [
+  { channel: 'red', label: 'Kırmızı' },
+  { channel: 'green', label: 'Yeşil' },
+  { channel: 'blue', label: 'Mavi' }
+]
+
+const SAMPLE_MODE_LABEL: Record<SampleMode, string> = {
+  mean: 'Ortalama (önerilen)',
+  meanSquared: 'Kare ortalama (RMS)',
+  unicolorMean: 'Tek renk ortalama (tüm ekran)',
+  dominant: 'Baskın renk',
+  unicolorDominant: 'Tek renk baskın (tüm ekran)',
+  dominantAdvanced: 'Baskın renk (k-means)',
+  unicolorDominantAdvanced: 'Tek renk baskın (k-means)'
+}
+
+const SMOOTHING_MODE_LABEL: Record<SmoothingMode, string> = {
+  asymmetric: 'Asimetrik (hızlı yükseliş, yumuşak sönüm)',
+  linear: 'Doğrusal',
+  decay: 'Ağırlıklı ortalama (decay)'
+}
+
+const BORDER_MODE_LABEL: Record<BorderMode, string> = {
+  default: 'Varsayılan',
+  classic: 'Klasik',
+  osd: 'OSD korumalı',
+  letterbox: 'Yalnızca üst/alt (Letterbox)'
+}
+
 interface Resolved {
   config: EngineConfig
   rects: LedRect[]
 }
 
+interface Notice {
+  status: 'accent' | 'success' | 'warning' | 'danger'
+  text: string
+}
+
+function isExtensionAbsentError (error: string): boolean {
+  return error === 'no-runtime' || /receiving end does not exist/i.test(error)
+}
+
+function cloneKeystone (source: Keystone = NO_KEYSTONE): Keystone {
+  return {
+    topLeft: { ...source.topLeft },
+    topRight: { ...source.topRight },
+    bottomRight: { ...source.bottomRight },
+    bottomLeft: { ...source.bottomLeft }
+  }
+}
+
 function EdgeCount ({
   label,
   value,
+  minValue = 0,
   onChange
 }: {
   label: string
   value: number
+  minValue?: number
   onChange: (value: number) => void
 }) {
   return (
     <NumberField
       maxValue={512}
-      minValue={0}
+      minValue={minValue}
       value={value}
       variant="secondary"
       // A cleared input reports NaN; that is a keystroke, not a layout.
@@ -125,7 +198,15 @@ function Fraction ({
   )
 }
 
-export function LayoutCard ({ onConfig }: { onConfig?: (config: EngineConfig) => void }) {
+export function LayoutCard ({
+  onConfig,
+  onDraftConfig,
+  externalConfig
+}: {
+  onConfig?: (config: EngineConfig) => void
+  onDraftConfig?: (config: EngineConfig) => void
+  externalConfig?: { config: EngineConfig; version: number } | null
+}) {
   /**
    * Held in a ref so the seeding effect below depends on nothing at all. As a
    * dependency it would re-run - and re-query the extension - on every render
@@ -133,10 +214,28 @@ export function LayoutCard ({ onConfig }: { onConfig?: (config: EngineConfig) =>
    */
   const report = useRef(onConfig)
   report.current = onConfig
+  const reportDraft = useRef(onDraftConfig)
+  reportDraft.current = onDraftConfig
+
+  const dirtyRef = useRef(false)
+  const mountedRef = useRef(true)
+  const appliedExternalVersionRef = useRef(0)
+
   const [draft, setDraft] = useState<EngineConfig>(DEFAULT_ENGINE_CONFIG as EngineConfig)
-  const [notice, setNotice] = useState<string | null>(null)
+  const [notice, setNotice] = useState<Notice | null>(null)
   const [saving, setSaving] = useState(false)
   const [advanced, setAdvanced] = useState(false)
+
+  // 2-step colour-order wizard state
+  const [wizardOpen, setWizardOpen] = useState(false)
+  const [sawWhenRed, setSawWhenRed] = useState<SeenChannel | null>(null)
+  const [sawWhenGreen, setSawWhenGreen] = useState<SeenChannel | null>(null)
+  const [wizardError, setWizardError] = useState<string | null>(null)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
 
   /**
    * Where the starting configuration comes from, in order: the extension, then
@@ -156,15 +255,28 @@ export function LayoutCard ({ onConfig }: { onConfig?: (config: EngineConfig) =>
       setDraft(stored.config)
       report.current?.(stored.config)
     } else if (stored.problem !== undefined) {
-      setNotice(`Kayıtlı yapılandırma okunamadı: ${stored.problem}`)
+      setNotice({
+        status: 'warning',
+        text: `Kayıtlı yapılandırma okunamadı: ${stored.problem}`
+      })
     }
     void fetchConfig().then((live) => {
-      if (cancelled || live === null) return
+      if (cancelled || live === null || dirtyRef.current) return
       setDraft(live)
       report.current?.(live)
     })
     return () => { cancelled = true }
   }, [])
+
+  useEffect(() => {
+    if (externalConfig == null) return
+    if (externalConfig.version === appliedExternalVersionRef.current) return
+    appliedExternalVersionRef.current = externalConfig.version
+    dirtyRef.current = true
+    setDraft(externalConfig.config)
+    report.current?.(externalConfig.config)
+    setNotice({ status: 'accent', text: 'Profil yüklendi. Motora göndermek için Uygula.' })
+  }, [externalConfig])
 
   /**
    * The candidate, validated the same way the extension will validate it. The
@@ -184,44 +296,133 @@ export function LayoutCard ({ onConfig }: { onConfig?: (config: EngineConfig) =>
     }
   }, [draft])
 
+  useEffect(() => {
+    if (resolved.ok) {
+      reportDraft.current?.(resolved.value.config)
+    }
+  }, [resolved])
+
   const shown = resolved.ok ? resolved.value : lastGood.current
   const layout = draft.layout
 
-  const patchLayout = useCallback((partial: Partial<LayoutConfig>) => {
+  const patchDraft = useCallback((updater: (current: EngineConfig) => EngineConfig) => {
+    dirtyRef.current = true
     setNotice(null)
-    setDraft((current) => ({ ...current, layout: { ...current.layout, ...partial } as LayoutConfig }))
+    setDraft(updater)
   }, [])
+
+  const patchLayout = useCallback((partial: Partial<LayoutConfig>) => {
+    patchDraft((current) => ({ ...current, layout: { ...current.layout, ...partial } as LayoutConfig }))
+  }, [patchDraft])
+
+  const patchMatrixGap = useCallback((side: 'top' | 'right' | 'bottom' | 'left', value: number) => {
+    patchDraft((current) => {
+      if (current.layout.kind !== 'matrix') return current
+      return {
+        ...current,
+        layout: {
+          ...current.layout,
+          gap: { ...current.layout.gap, [side]: value }
+        }
+      }
+    })
+  }, [patchDraft])
+
+  const patchSmoothing = useCallback((partial: Partial<SmoothingConfig>) => {
+    patchDraft((current) => ({
+      ...current,
+      smoothing: { mode: current.smoothing?.mode ?? 'asymmetric', ...current.smoothing, ...partial }
+    }))
+  }, [patchDraft])
+
+  const patchBorder = useCallback((partial: Partial<BorderConfig>) => {
+    patchDraft((current) => ({
+      ...current,
+      border: { ...current.border, ...partial }
+    }))
+  }, [patchDraft])
+
+  const patchAdjustment = useCallback((partial: Partial<AdjustmentConfig>) => {
+    patchDraft((current) => ({
+      ...current,
+      adjustment: { ...current.adjustment, ...partial }
+    }))
+  }, [patchDraft])
 
   const apply = useCallback(() => {
     if (!resolved.ok) return
     const config = resolved.value.config
     setSaving(true)
-    const failure = storeConfig(config)
     void saveConfig(config).then((error) => {
+      if (!mountedRef.current) return
       setSaving(false)
-      if (error !== null) { setNotice(`Eklenti kabul etmedi: ${error}`); return }
-      report.current?.(config)
-      setNotice(failure === null
-        ? 'Uygulandı ve kaydedildi.'
-        : `Motora gönderildi, ama bu tarayıcıya kaydedilemedi: ${failure}`)
+
+      if (error === null) {
+        const failure = storeConfig(config)
+        report.current?.(config)
+        dirtyRef.current = false
+        setNotice(failure === null
+          ? { status: 'success', text: 'Uygulandı ve kaydedildi.' }
+          : { status: 'warning', text: `Motora gönderildi, ama bu tarayıcıya kaydedilemedi: ${failure}` })
+        return
+      }
+
+      if (isExtensionAbsentError(error)) {
+        const failure = storeConfig(config)
+        report.current?.(config)
+        dirtyRef.current = false
+        setNotice(failure === null
+          ? { status: 'accent', text: 'Eklenti bağlı değil; yapılandırma yalnızca bu tarayıcıya kaydedildi.' }
+          : { status: 'danger', text: `Eklenti bağlı değil ve tarayıcıya kaydedilemedi: ${failure}` })
+        return
+      }
+
+      setNotice({ status: 'danger', text: `Eklenti kabul etmedi: ${error}` })
     })
   }, [resolved])
 
   const reset = useCallback((to: EngineConfig) => {
+    dirtyRef.current = true
     clearStoredConfig()
     setDraft(to)
     report.current?.(to)
-    setNotice('Varsayılana döndü. Motora göndermek için Uygula.')
+    setNotice({ status: 'accent', text: 'Varsayılana döndü. Motora göndermek için Uygula.' })
   }, [])
 
+  const handleWizardGreen = useCallback((greenSeen: SeenChannel) => {
+    setSawWhenGreen(greenSeen)
+    if (sawWhenRed === null) return
+    try {
+      const order = deriveColorOrder(sawWhenRed, greenSeen)
+      setWizardError(null)
+      patchDraft((current) => ({
+        ...current,
+        colorOrder: { ...current.colorOrder, order }
+      }))
+    } catch (error) {
+      setWizardError(error instanceof Error ? error.message : String(error))
+    }
+  }, [patchDraft, sawWhenRed])
+
   const aspectRatio = frameAspect(layout)
+  const smoothingMode: SmoothingMode = draft.smoothing?.mode ?? 'asymmetric'
+  const borderEnabled = draft.border?.enabled ?? BORDER_DEFAULTS.enabled
+  const borderMode: BorderMode = draft.border?.mode ?? BORDER_DEFAULTS.mode
+  const borderThreshold = draft.border?.threshold ?? BORDER_DEFAULTS.threshold
+  const borderBlurRemovePx = draft.border?.blurRemovePx ?? BORDER_DEFAULTS.blurRemovePx
+
+  const adjTemperature = draft.adjustment?.temperature ?? ADJUSTMENT_DEFAULTS.temperature
+  const adjSaturation = draft.adjustment?.saturationGain ?? ADJUSTMENT_DEFAULTS.saturationGain
+  const adjTaper = draft.adjustment?.taper ?? ADJUSTMENT_DEFAULTS.taper
+  const adjBacklightThreshold = draft.adjustment?.backlightThreshold ?? ADJUSTMENT_DEFAULTS.backlightThreshold
+  const adjBacklightColored = draft.adjustment?.backlightColored ?? ADJUSTMENT_DEFAULTS.backlightColored
 
   return (
     <Card variant="default">
       <Card.Header>
-        <Card.Title>Monitör yerleşimi</Card.Title>
+        <Card.Title render={(props) => <h2 {...props} />}>Monitör yerleşimi</Card.Title>
         <Card.Description>
-          Her LED'in ekranın neresine baktığı. Resim, motorun örnekleme yaparken
+          Her LED&apos;in ekranın neresine baktığı. Resim, motorun örnekleme yaparken
           çağırdığı fonksiyonun çıktısı — yani gördüğün şey ölçülen şey.
         </Card.Description>
       </Card.Header>
@@ -244,9 +445,27 @@ export function LayoutCard ({ onConfig }: { onConfig?: (config: EngineConfig) =>
           <Select
             className="w-44"
             value={layout.kind}
+            variant="secondary"
             onChange={(value) => {
-              setNotice(null)
-              setDraft(value === 'matrix' ? MATRIX_ENGINE_CONFIG as EngineConfig : DEFAULT_ENGINE_CONFIG as EngineConfig)
+              if (value === null) return
+              dirtyRef.current = true
+              const hadExtras =
+                draft.blacklist.length > 0 ||
+                (draft.layout.kind === 'classic' && draft.layout.keystone !== undefined)
+              setNotice(hadExtras
+                ? { status: 'warning', text: 'Yerleşim türü değiştiği için kara liste veya yamukluk ayarı sıfırlandı; kanal sırası ve motor ayarları korundu.' }
+                : null)
+              setDraft((current) => {
+                const base = (value === 'matrix' ? MATRIX_ENGINE_CONFIG : DEFAULT_ENGINE_CONFIG) as EngineConfig
+                return {
+                  ...base,
+                  colorOrder: current.colorOrder,
+                  ...(current.sampleMode !== undefined ? { sampleMode: current.sampleMode } : {}),
+                  ...(current.smoothing !== undefined ? { smoothing: current.smoothing } : {}),
+                  ...(current.border !== undefined ? { border: current.border } : {}),
+                  ...(current.adjustment !== undefined ? { adjustment: current.adjustment } : {})
+                }
+              })
             }}
           >
             <Label>Yerleşim türü</Label>
@@ -298,7 +517,11 @@ export function LayoutCard ({ onConfig }: { onConfig?: (config: EngineConfig) =>
                 <Select
                   className="w-40"
                   value={layout.start}
-                  onChange={(value) => patchLayout({ start: value as Corner })}
+                  variant="secondary"
+                  onChange={(value) => {
+                    if (value === null) return
+                    patchLayout({ start: value as Corner })
+                  }}
                 >
                   <Label>Şeridin başladığı köşe</Label>
                   <Select.Trigger>
@@ -344,29 +567,147 @@ export function LayoutCard ({ onConfig }: { onConfig?: (config: EngineConfig) =>
                   </Switch.Content>
                 </Switch>
               </div>
+            </>
+            )
+          : (
+            <div className="flex flex-col gap-4">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <EdgeCount label="Kolon" minValue={1} value={layout.columns} onChange={(columns) => patchLayout({ columns })} />
+                <EdgeCount label="Satır" minValue={1} value={layout.rows} onChange={(rows) => patchLayout({ rows })} />
+                <Select
+                  value={layout.cabling}
+                  variant="secondary"
+                  onChange={(value) => {
+                    if (value === null) return
+                    patchLayout({ cabling: value as 'snake' | 'parallel' })
+                  }}
+                >
+                  <Label>Kablolama</Label>
+                  <Select.Trigger>
+                    <Select.Value />
+                    <Select.Indicator />
+                  </Select.Trigger>
+                  <Select.Popover>
+                    <ListBox>
+                      <ListBox.Item id="snake" textValue="Yılan (sıra sonunda geri döner)">
+                        Yılan (sıra sonunda geri döner)
+                        <ListBox.ItemIndicator />
+                      </ListBox.Item>
+                      <ListBox.Item id="parallel" textValue="Paralel (her sıra aynı yönde)">
+                        Paralel (her sıra aynı yönde)
+                        <ListBox.ItemIndicator />
+                      </ListBox.Item>
+                    </ListBox>
+                  </Select.Popover>
+                </Select>
+                <Select
+                  value={layout.direction}
+                  variant="secondary"
+                  onChange={(value) => {
+                    if (value === null) return
+                    patchLayout({ direction: value as 'horizontal' | 'vertical' })
+                  }}
+                >
+                  <Label>Tarama yönü</Label>
+                  <Select.Trigger>
+                    <Select.Value />
+                    <Select.Indicator />
+                  </Select.Trigger>
+                  <Select.Popover>
+                    <ListBox>
+                      <ListBox.Item id="horizontal" textValue="Yatay">
+                        Yatay
+                        <ListBox.ItemIndicator />
+                      </ListBox.Item>
+                      <ListBox.Item id="vertical" textValue="Dikey">
+                        Dikey
+                        <ListBox.ItemIndicator />
+                      </ListBox.Item>
+                    </ListBox>
+                  </Select.Popover>
+                </Select>
+                <Select
+                  value={layout.start}
+                  variant="secondary"
+                  onChange={(value) => {
+                    if (value === null) return
+                    patchLayout({ start: value as Corner })
+                  }}
+                >
+                  <Label>Başlangıç köşesi</Label>
+                  <Select.Trigger>
+                    <Select.Value />
+                    <Select.Indicator />
+                  </Select.Trigger>
+                  <Select.Popover>
+                    <ListBox>
+                      {CORNERS.map((corner) => (
+                        <ListBox.Item id={corner} key={corner} textValue={CORNER_LABEL[corner]}>
+                          {CORNER_LABEL[corner]}
+                          <ListBox.ItemIndicator />
+                        </ListBox.Item>
+                      ))}
+                    </ListBox>
+                  </Select.Popover>
+                </Select>
+              </div>
 
-              <Switch isSelected={advanced} size="sm" onChange={setAdvanced}>
-                <Switch.Content>
-                  <Switch.Control>
-                    <Switch.Thumb />
-                  </Switch.Control>
-                  Gelişmiş
-                </Switch.Content>
-              </Switch>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Fraction
+                  label="Üst boşluk"
+                  maxValue={0.5}
+                  step={0.01}
+                  value={layout.gap?.top ?? 0}
+                  onChange={(v) => patchMatrixGap('top', v)}
+                />
+                <Fraction
+                  label="Sağ boşluk"
+                  maxValue={0.5}
+                  step={0.01}
+                  value={layout.gap?.right ?? 0}
+                  onChange={(v) => patchMatrixGap('right', v)}
+                />
+                <Fraction
+                  label="Alt boşluk"
+                  maxValue={0.5}
+                  step={0.01}
+                  value={layout.gap?.bottom ?? 0}
+                  onChange={(v) => patchMatrixGap('bottom', v)}
+                />
+                <Fraction
+                  label="Sol boşluk"
+                  maxValue={0.5}
+                  step={0.01}
+                  value={layout.gap?.left ?? 0}
+                  onChange={(v) => patchMatrixGap('left', v)}
+                />
+              </div>
+            </div>
+            )}
 
-              {advanced && (
-                <div className="flex flex-col gap-4 rounded-xl border border-default/40 p-4">
+        <Disclosure isExpanded={advanced} onExpandedChange={setAdvanced}>
+          <Disclosure.Heading level={3}>
+            <Button className="w-full justify-between" slot="trigger" variant="secondary">
+              Gelişmiş
+              <Disclosure.Indicator />
+            </Button>
+          </Disclosure.Heading>
+          <Disclosure.Content>
+            <Disclosure.Body className="mt-3 flex flex-col gap-6 rounded-xl border border-default/40 p-4">
+              {layout.kind === 'classic' && (
+                <div className="flex flex-col gap-4">
+                  <h4 className="text-sm font-semibold">Kenar ve yamukluk geometrisi</h4>
                   <div className="grid gap-4 sm:grid-cols-2">
                     <Fraction
                       label="Bant örtüşmesi"
-                      maxValue={1}
+                      maxValue={0.5}
                       step={0.01}
                       value={layout.overlap ?? LAYOUT_DEFAULTS.overlap}
                       onChange={(overlap) => patchLayout({ overlap })}
                     />
                     <Fraction
                       label="Köşe boşluğu (şerit köşeye yetişmiyorsa)"
-                      maxValue={0.3}
+                      maxValue={0.25}
                       value={layout.edgeGap ?? LAYOUT_DEFAULTS.edgeGap}
                       onChange={(edgeGap) => patchLayout({ edgeGap })}
                     />
@@ -424,106 +765,631 @@ export function LayoutCard ({ onConfig }: { onConfig?: (config: EngineConfig) =>
                     Köşe boşluğu yükseklik oranı olarak veriliyor ve yatayda en/boy
                     oranıyla ölçekleniyor, böylece dört kenarda da aynı fiziksel
                     mesafe oluyor. Eksik bölüm, şeridin hiç uğramadığı yeri geometrik
-                    sırada anlatır: sonraki LED'ler öne kayar, çünkü kabloda da kayıyorlar.
+                    sırada anlatır: sonraki LED&apos;ler öne kayar, çünkü kabloda da kayıyorlar.
                   </p>
+
+                  <div className="flex flex-col gap-3 border-t border-default/30 pt-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <Switch
+                        isSelected={layout.keystone !== undefined}
+                        size="md"
+                        onChange={(enabled) => {
+                          if (enabled) {
+                            patchLayout({ keystone: cloneKeystone() })
+                          } else {
+                            patchDraft((current) => {
+                              if (current.layout.kind !== 'classic') return current
+                              const { keystone: _removed, ...rest } = current.layout
+                              return { ...current, layout: { ...rest } }
+                            })
+                          }
+                        }}
+                      >
+                        <Switch.Content>
+                          <Switch.Control>
+                            <Switch.Thumb />
+                          </Switch.Control>
+                          Yamukluk (Keystone) köşe düzeltmesi
+                        </Switch.Content>
+                      </Switch>
+                      {layout.keystone !== undefined && (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onPress={() => patchLayout({ keystone: cloneKeystone() })}
+                        >
+                          Köşeleri sıfırla
+                        </Button>
+                      )}
+                    </div>
+
+                    {layout.keystone !== undefined && (
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        {KEYSTONE_CORNER_LABEL.map(({ key, label }) => {
+                          const pt = layout.keystone![key]
+                          return (
+                            <div className="flex flex-col gap-2 rounded-lg border border-default/30 p-3" key={key}>
+                              <span className="text-xs font-medium">{label}</span>
+                              <div className="flex flex-wrap gap-3">
+                                <NumberField
+                                  formatOptions={{ maximumFractionDigits: 3 }}
+                                  maxValue={1}
+                                  minValue={0}
+                                  step={0.005}
+                                  value={pt.x}
+                                  variant="secondary"
+                                  onChange={(x) => {
+                                    if (!Number.isFinite(x)) return
+                                    const next = cloneKeystone(layout.keystone)
+                                    next[key].x = x
+                                    patchLayout({ keystone: next })
+                                  }}
+                                >
+                                  <Label>{`${label} X`}</Label>
+                                  <NumberField.Group>
+                                    <NumberField.DecrementButton />
+                                    <NumberField.Input className="w-16" />
+                                    <NumberField.IncrementButton />
+                                  </NumberField.Group>
+                                </NumberField>
+                                <NumberField
+                                  formatOptions={{ maximumFractionDigits: 3 }}
+                                  maxValue={1}
+                                  minValue={0}
+                                  step={0.005}
+                                  value={pt.y}
+                                  variant="secondary"
+                                  onChange={(y) => {
+                                    if (!Number.isFinite(y)) return
+                                    const next = cloneKeystone(layout.keystone)
+                                    next[key].y = y
+                                    patchLayout({ keystone: next })
+                                  }}
+                                >
+                                  <Label>{`${label} Y`}</Label>
+                                  <NumberField.Group>
+                                    <NumberField.DecrementButton />
+                                    <NumberField.Input className="w-16" />
+                                    <NumberField.IncrementButton />
+                                  </NumberField.Group>
+                                </NumberField>
+                              </div>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
-            </>
-            )
-          : (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <EdgeCount label="Kolon" value={layout.columns} onChange={(columns) => patchLayout({ columns })} />
-              <EdgeCount label="Satır" value={layout.rows} onChange={(rows) => patchLayout({ rows })} />
-              <Select
-                value={layout.cabling}
-                onChange={(value) => patchLayout({ cabling: value as 'snake' | 'parallel' })}
-              >
-                <Label>Kablolama</Label>
-                <Select.Trigger>
-                  <Select.Value />
-                  <Select.Indicator />
-                </Select.Trigger>
-                <Select.Popover>
-                  <ListBox>
-                    <ListBox.Item id="snake" textValue="Yılan (sıra sonunda geri döner)">
-                      Yılan (sıra sonunda geri döner)
-                      <ListBox.ItemIndicator />
-                    </ListBox.Item>
-                    <ListBox.Item id="parallel" textValue="Paralel (her sıra aynı yönde)">
-                      Paralel (her sıra aynı yönde)
-                      <ListBox.ItemIndicator />
-                    </ListBox.Item>
-                  </ListBox>
-                </Select.Popover>
-              </Select>
-              <Select
-                value={layout.direction}
-                onChange={(value) => patchLayout({ direction: value as 'horizontal' | 'vertical' })}
-              >
-                <Label>Tarama yönü</Label>
-                <Select.Trigger>
-                  <Select.Value />
-                  <Select.Indicator />
-                </Select.Trigger>
-                <Select.Popover>
-                  <ListBox>
-                    <ListBox.Item id="horizontal" textValue="Yatay">
-                      Yatay
-                      <ListBox.ItemIndicator />
-                    </ListBox.Item>
-                    <ListBox.Item id="vertical" textValue="Dikey">
-                      Dikey
-                      <ListBox.ItemIndicator />
-                    </ListBox.Item>
-                  </ListBox>
-                </Select.Popover>
-              </Select>
-            </div>
-            )}
 
-        <Select
-          className="w-64"
-          value={draft.colorOrder.order}
-          onChange={(value) => {
-            setNotice(null)
-            setDraft((current) => ({ ...current, colorOrder: { ...current.colorOrder, order: value as ColorOrder } }))
-          }}
-        >
-          <Label>Kanal sırası</Label>
-          <Select.Trigger>
-            <Select.Value />
-            <Select.Indicator />
-          </Select.Trigger>
-          <Select.Popover>
-            <ListBox>
-              {COLOR_ORDERS.map((order) => (
-                <ListBox.Item id={order} key={order} textValue={ORDER_LABEL[order]}>
-                  {ORDER_LABEL[order]}
-                  <ListBox.ItemIndicator />
-                </ListBox.Item>
-              ))}
-            </ListBox>
-          </Select.Popover>
-        </Select>
-        <p className="text-xs text-muted">
-          Kırmızı isteyip yeşil yanıyorsa sıra yanlış. İsim, kabloya çıkan
-          sıralamayı okur: GRB, kırmızının ikinci kanala gittiği şerittir.
-        </p>
+              <div className={layout.kind === 'classic' ? 'flex flex-col gap-3 border-t border-default/30 pt-4' : 'flex flex-col gap-3'}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-sm font-semibold">Kara liste (Blacklist)</h4>
+                    <p className="text-xs text-muted">
+                      Kabloda bağlı olup hiç yanmaması gereken LED aralıkları (tel sırasına göre).
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onPress={() => {
+                      patchDraft((current) => ({
+                        ...current,
+                        blacklist: [...current.blacklist, { start: 0, length: 1 }]
+                      }))
+                    }}
+                  >
+                    Aralık ekle
+                  </Button>
+                </div>
+
+                {draft.blacklist.length === 0
+                  ? <p className="text-xs text-muted">Kara liste aralığı yok.</p>
+                  : (
+                    <div className="flex flex-col gap-2">
+                      {draft.blacklist.map((range: BlacklistRange, index: number) => (
+                        <div className="flex flex-wrap items-end gap-3 rounded-lg border border-default/30 p-3" key={index}>
+                          <NumberField
+                            minValue={0}
+                            value={range.start}
+                            variant="secondary"
+                            onChange={(start) => {
+                              if (!Number.isFinite(start)) return
+                              patchDraft((current) => ({
+                                ...current,
+                                blacklist: current.blacklist.map((item, i) => (i === index ? { ...item, start } : item))
+                              }))
+                            }}
+                          >
+                            <Label>{`Aralık ${index + 1} başlangıç`}</Label>
+                            <NumberField.Group>
+                              <NumberField.DecrementButton />
+                              <NumberField.Input className="w-16" />
+                              <NumberField.IncrementButton />
+                            </NumberField.Group>
+                          </NumberField>
+                          <NumberField
+                            minValue={1}
+                            value={range.length}
+                            variant="secondary"
+                            onChange={(length) => {
+                              if (!Number.isFinite(length)) return
+                              patchDraft((current) => ({
+                                ...current,
+                                blacklist: current.blacklist.map((item, i) => (i === index ? { ...item, length } : item))
+                              }))
+                            }}
+                          >
+                            <Label>LED sayısı</Label>
+                            <NumberField.Group>
+                              <NumberField.DecrementButton />
+                              <NumberField.Input className="w-16" />
+                              <NumberField.IncrementButton />
+                            </NumberField.Group>
+                          </NumberField>
+                          <Button
+                            aria-label={`Kara liste aralığı ${index + 1} kaldır`}
+                            size="sm"
+                            variant="danger-soft"
+                            onPress={() => {
+                              patchDraft((current) => ({
+                                ...current,
+                                blacklist: current.blacklist.filter((_, i) => i !== index)
+                              }))
+                            }}
+                          >
+                            Kaldır
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
+                    )}
+              </div>
+
+              <div className="flex flex-col gap-4 border-t border-default/30 pt-4">
+                <h4 className="text-sm font-semibold">Örnekleme ve yumuşatma</h4>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Select
+                    value={draft.sampleMode ?? 'mean'}
+                    variant="secondary"
+                    onChange={(value) => {
+                      if (value === null) return
+                      patchDraft((current) => ({ ...current, sampleMode: value as SampleMode }))
+                    }}
+                  >
+                    <Label>Örnekleme modu</Label>
+                    <Select.Trigger>
+                      <Select.Value />
+                      <Select.Indicator />
+                    </Select.Trigger>
+                    <Select.Popover>
+                      <ListBox>
+                        {SAMPLE_MODES.map((mode) => (
+                          <ListBox.Item id={mode} key={mode} textValue={SAMPLE_MODE_LABEL[mode]}>
+                            {SAMPLE_MODE_LABEL[mode]}
+                            <ListBox.ItemIndicator />
+                          </ListBox.Item>
+                        ))}
+                      </ListBox>
+                    </Select.Popover>
+                  </Select>
+
+                  <Select
+                    value={smoothingMode}
+                    variant="secondary"
+                    onChange={(value) => {
+                      if (value === null) return
+                      patchSmoothing({ mode: value as SmoothingMode })
+                    }}
+                  >
+                    <Label>Yumuşatma modu</Label>
+                    <Select.Trigger>
+                      <Select.Value />
+                      <Select.Indicator />
+                    </Select.Trigger>
+                    <Select.Popover>
+                      <ListBox>
+                        {SMOOTHING_MODES.map((mode) => (
+                          <ListBox.Item id={mode} key={mode} textValue={SMOOTHING_MODE_LABEL[mode]}>
+                            {SMOOTHING_MODE_LABEL[mode]}
+                            <ListBox.ItemIndicator />
+                          </ListBox.Item>
+                        ))}
+                      </ListBox>
+                    </Select.Popover>
+                  </Select>
+                </div>
+
+                <div className="flex flex-wrap items-end gap-4">
+                  {smoothingMode !== 'asymmetric' && (
+                    <NumberField
+                      maxValue={5000}
+                      minValue={0}
+                      step={10}
+                      value={draft.smoothing?.settlingMs ?? 150}
+                      variant="secondary"
+                      onChange={(settlingMs) => { if (Number.isFinite(settlingMs)) patchSmoothing({ settlingMs }) }}
+                    >
+                      <Label>Yerleşme süresi (ms)</Label>
+                      <NumberField.Group>
+                        <NumberField.DecrementButton />
+                        <NumberField.Input className="w-20" />
+                        <NumberField.IncrementButton />
+                      </NumberField.Group>
+                    </NumberField>
+                  )}
+                  {smoothingMode === 'decay' && (
+                    <NumberField
+                      formatOptions={{ maximumFractionDigits: 1 }}
+                      maxValue={50}
+                      minValue={1}
+                      step={0.5}
+                      value={draft.smoothing?.decay ?? 1}
+                      variant="secondary"
+                      onChange={(decay) => { if (Number.isFinite(decay)) patchSmoothing({ decay }) }}
+                    >
+                      <Label>Decay ağırlığı</Label>
+                      <NumberField.Group>
+                        <NumberField.DecrementButton />
+                        <NumberField.Input className="w-16" />
+                        <NumberField.IncrementButton />
+                      </NumberField.Group>
+                    </NumberField>
+                  )}
+                  <Switch
+                    isSelected={draft.smoothing?.dither ?? false}
+                    size="md"
+                    onChange={(dither) => patchSmoothing({ dither })}
+                  >
+                    <Switch.Content>
+                      <Switch.Control>
+                        <Switch.Thumb />
+                      </Switch.Control>
+                      Zamansal dither (8-bit şeritler için)
+                    </Switch.Content>
+                  </Switch>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-4 border-t border-default/30 pt-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="text-sm font-semibold">Siyah kenar (Letterbox)</h4>
+                  <Switch
+                    isSelected={borderEnabled}
+                    size="md"
+                    onChange={(enabled) => patchBorder({ enabled })}
+                  >
+                    <Switch.Content>
+                      <Switch.Control>
+                        <Switch.Thumb />
+                      </Switch.Control>
+                      Algılama etkin
+                    </Switch.Content>
+                  </Switch>
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Select
+                    isDisabled={!borderEnabled}
+                    value={borderMode}
+                    variant="secondary"
+                    onChange={(value) => {
+                      if (value === null) return
+                      patchBorder({ mode: value as BorderMode })
+                    }}
+                  >
+                    <Label>Kenar algılama modu</Label>
+                    <Select.Trigger>
+                      <Select.Value />
+                      <Select.Indicator />
+                    </Select.Trigger>
+                    <Select.Popover>
+                      <ListBox>
+                        {BORDER_MODES.map((mode) => (
+                          <ListBox.Item id={mode} key={mode} textValue={BORDER_MODE_LABEL[mode]}>
+                            {BORDER_MODE_LABEL[mode]}
+                            <ListBox.ItemIndicator />
+                          </ListBox.Item>
+                        ))}
+                      </ListBox>
+                    </Select.Popover>
+                  </Select>
+
+                  <NumberField
+                    isDisabled={!borderEnabled}
+                    maxValue={32}
+                    minValue={0}
+                    step={1}
+                    value={borderBlurRemovePx}
+                    variant="secondary"
+                    onChange={(blurRemovePx) => { if (Number.isFinite(blurRemovePx)) patchBorder({ blurRemovePx }) }}
+                  >
+                    <Label>Kenar yumuşatma payı (px)</Label>
+                    <NumberField.Group>
+                      <NumberField.DecrementButton />
+                      <NumberField.Input className="w-16" />
+                      <NumberField.IncrementButton />
+                    </NumberField.Group>
+                  </NumberField>
+                </div>
+
+                <Slider
+                  isDisabled={!borderEnabled}
+                  maxValue={0.5}
+                  minValue={0}
+                  step={0.005}
+                  value={borderThreshold}
+                  onChange={(value) => patchBorder({ threshold: value as number })}
+                >
+                  <Label>Siyah eşiği</Label>
+                  <Slider.Output>{`${(borderThreshold * 100).toFixed(1)}%`}</Slider.Output>
+                  <Slider.Track>
+                    <Slider.Fill />
+                    <Slider.Thumb />
+                  </Slider.Track>
+                </Slider>
+              </div>
+
+              <div className="flex flex-col gap-4 border-t border-default/30 pt-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="text-sm font-semibold">Renk kalibrasyonu</h4>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onPress={() => {
+                      patchDraft((current) => {
+                        const { adjustment: _removed, ...rest } = current
+                        return rest
+                      })
+                    }}
+                  >
+                    Varsayılanlara sıfırla
+                  </Button>
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Slider
+                    maxValue={TEMPERATURE_MAX}
+                    minValue={TEMPERATURE_MIN}
+                    step={100}
+                    value={adjTemperature}
+                    onChange={(value) => patchAdjustment({ temperature: value as number })}
+                  >
+                    <Label>Renk sıcaklığı</Label>
+                    <Slider.Output>{`${adjTemperature} K`}</Slider.Output>
+                    <Slider.Track>
+                      <Slider.Fill />
+                      <Slider.Thumb />
+                    </Slider.Track>
+                  </Slider>
+
+                  <Slider
+                    maxValue={3}
+                    minValue={0}
+                    step={0.05}
+                    value={adjSaturation}
+                    onChange={(value) => patchAdjustment({ saturationGain: value as number })}
+                  >
+                    <Label>Doygunluk kazancı</Label>
+                    <Slider.Output>{`${adjSaturation.toFixed(2)}×`}</Slider.Output>
+                    <Slider.Track>
+                      <Slider.Fill />
+                      <Slider.Thumb />
+                    </Slider.Track>
+                  </Slider>
+
+                  <Slider
+                    maxValue={2.5}
+                    minValue={0.5}
+                    step={0.05}
+                    value={adjTaper}
+                    onChange={(value) => patchAdjustment({ taper: value as number })}
+                  >
+                    <Label>Karanlık eğrisi (taper)</Label>
+                    <Slider.Output>{adjTaper.toFixed(2)}</Slider.Output>
+                    <Slider.Track>
+                      <Slider.Fill />
+                      <Slider.Thumb />
+                    </Slider.Track>
+                  </Slider>
+
+                  <Slider
+                    maxValue={100}
+                    minValue={0}
+                    step={1}
+                    value={adjBacklightThreshold}
+                    onChange={(value) => patchAdjustment({ backlightThreshold: value as number })}
+                  >
+                    <Label>Taban ışığı eşiği</Label>
+                    <Slider.Output>{`${adjBacklightThreshold}%`}</Slider.Output>
+                    <Slider.Track>
+                      <Slider.Fill />
+                      <Slider.Thumb />
+                    </Slider.Track>
+                  </Slider>
+                </div>
+
+                <Switch
+                  isSelected={adjBacklightColored}
+                  size="md"
+                  onChange={(backlightColored) => patchAdjustment({ backlightColored })}
+                >
+                  <Switch.Content>
+                    <Switch.Control>
+                      <Switch.Thumb />
+                    </Switch.Control>
+                    Taban ışığında rengi koru
+                  </Switch.Content>
+                </Switch>
+              </div>
+            </Disclosure.Body>
+          </Disclosure.Content>
+        </Disclosure>
+
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-end gap-3">
+            <Select
+              className="w-64"
+              value={draft.colorOrder.order}
+              variant="secondary"
+              onChange={(value) => {
+                if (value === null) return
+                patchDraft((current) => ({
+                  ...current,
+                  colorOrder: { ...current.colorOrder, order: value as ColorOrder }
+                }))
+              }}
+            >
+              <Label>Kanal sırası</Label>
+              <Select.Trigger>
+                <Select.Value />
+                <Select.Indicator />
+              </Select.Trigger>
+              <Select.Popover>
+                <ListBox>
+                  {COLOR_ORDERS.map((order) => (
+                    <ListBox.Item id={order} key={order} textValue={ORDER_LABEL[order]}>
+                      {ORDER_LABEL[order]}
+                      <ListBox.ItemIndicator />
+                    </ListBox.Item>
+                  ))}
+                </ListBox>
+              </Select.Popover>
+            </Select>
+
+            <Button
+              aria-expanded={wizardOpen}
+              size="sm"
+              variant="secondary"
+              onPress={() => {
+                setWizardOpen((open) => !open)
+                setWizardError(null)
+              }}
+            >
+              {wizardOpen ? 'Sihirbazı kapat' : 'Kanal sırası sihirbazı'}
+            </Button>
+          </div>
+
+          {wizardOpen && (
+            <div className="flex flex-col gap-3 rounded-xl border border-default/40 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm font-medium">2 adımlı kanal sırası sihirbazı</p>
+                {(sawWhenRed !== null || sawWhenGreen !== null) && (
+                  <Button
+                    size="sm"
+                    variant="tertiary"
+                    onPress={() => {
+                      setSawWhenRed(null)
+                      setSawWhenGreen(null)
+                      setWizardError(null)
+                    }}
+                  >
+                    Sıfırla
+                  </Button>
+                )}
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <span className="text-xs text-muted">
+                  1. Şeride saf KIRMIZI gönderildiğinde hangi renk yandı?
+                </span>
+                <div className="flex flex-wrap gap-2">
+                  {SEEN_CHANNEL_LABEL.map(({ channel, label }) => (
+                    <Button
+                      key={channel}
+                      size="sm"
+                      variant={sawWhenRed === channel ? 'primary' : 'secondary'}
+                      onPress={() => {
+                        setSawWhenRed(channel)
+                        setWizardError(null)
+                        if (sawWhenGreen === channel) {
+                          setSawWhenGreen(null)
+                        } else if (sawWhenGreen !== null) {
+                          try {
+                            const order = deriveColorOrder(channel, sawWhenGreen)
+                            patchDraft((current) => ({
+                              ...current,
+                              colorOrder: { ...current.colorOrder, order }
+                            }))
+                          } catch (error) {
+                            setWizardError(error instanceof Error ? error.message : String(error))
+                          }
+                        }
+                      }}
+                    >
+                      {label}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <span className="text-xs text-muted">
+                  2. Şeride saf YEŞİL gönderildiğinde hangi renk yandı?
+                </span>
+                <div className="flex flex-wrap gap-2">
+                  {SEEN_CHANNEL_LABEL.map(({ channel, label }) => (
+                    <Button
+                      isDisabled={sawWhenRed === null || sawWhenRed === channel}
+                      key={channel}
+                      size="sm"
+                      variant={sawWhenGreen === channel ? 'primary' : 'secondary'}
+                      onPress={() => handleWizardGreen(channel)}
+                    >
+                      {label}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+
+              {wizardError !== null && (
+                <p className="text-xs text-danger" role="alert">
+                  {wizardError}
+                </p>
+              )}
+
+              {sawWhenRed !== null && sawWhenGreen !== null && wizardError === null && (
+                <p className="text-xs text-success" role="status">
+                  Bulunan sıra: <strong>{ORDER_LABEL[draft.colorOrder.order]}</strong> — kanal sırası güncellendi. Motora göndermek için Uygula&apos;ya basın.
+                </p>
+              )}
+            </div>
+          )}
+
+          <p className="text-xs text-muted">
+            Kırmızı isteyip yeşil yanıyorsa sıra yanlış. İsim, kabloya çıkan
+            sıralamayı okur: GRB, kırmızının ikinci kanala gittiği şerittir.
+          </p>
+        </div>
 
         {!resolved.ok && (
-          <Surface className="rounded-xl p-3 text-sm text-danger" variant="secondary">
-            {resolved.message}
-            <span className="block text-xs text-muted">
-              Resim, çizilebilen son yerleşimi gösteriyor.
-            </span>
-          </Surface>
+          <Alert role="alert" status="danger">
+            <Alert.Indicator />
+            <Alert.Content>
+              <Alert.Title>Geçersiz yerleşim</Alert.Title>
+              <Alert.Description>
+                {resolved.message} (Resim, çizilebilen son yerleşimi gösteriyor.)
+              </Alert.Description>
+            </Alert.Content>
+          </Alert>
         )}
         {notice !== null && (
-          <Surface className="rounded-xl p-3 text-sm" variant="secondary">{notice}</Surface>
+          <Alert
+            aria-live="polite"
+            role={notice.status === 'danger' ? 'alert' : 'status'}
+            status={notice.status}
+          >
+            <Alert.Indicator />
+            <Alert.Content>
+              <Alert.Description>{notice.text}</Alert.Description>
+            </Alert.Content>
+          </Alert>
         )}
 
         <div className="flex flex-wrap gap-2">
-          <Button isDisabled={!resolved.ok || saving} onPress={apply}>
+          <Button isDisabled={!resolved.ok || saving} isPending={saving} onPress={apply}>
             {saving ? 'Uygulanıyor…' : 'Uygula'}
           </Button>
           <Button

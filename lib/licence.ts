@@ -149,6 +149,9 @@ export function verifyToken (
   if (typeof token !== 'string' || token.length === 0) {
     return { ok: false, reason: 'token_missing' }
   }
+  if (token.length > 4096) {
+    return { ok: false, reason: 'token_malformed' }
+  }
 
   const parts = token.split('.')
   if (parts.length !== 3) return { ok: false, reason: 'token_malformed' }
@@ -179,8 +182,24 @@ export function verifyToken (
     return { ok: false, reason: 'payload_malformed' }
   }
 
-  if (payload?.v !== 1) return { ok: false, reason: 'payload_version_unsupported' }
-  if (typeof payload.exp !== 'number' || typeof payload.iat !== 'number') {
+  if (!payload || typeof payload !== 'object') return { ok: false, reason: 'payload_malformed' }
+  if (payload.v !== 1) return { ok: false, reason: 'payload_version_unsupported' }
+  if (
+    typeof payload.key !== 'string' ||
+    payload.key.length === 0 ||
+    typeof payload.fp !== 'string' ||
+    payload.fp.length === 0 ||
+    typeof payload.tier !== 'string' ||
+    payload.tier.length === 0 ||
+    !Array.isArray(payload.features) ||
+    !payload.features.every((feature) => typeof feature === 'string') ||
+    typeof payload.exp !== 'number' ||
+    !Number.isFinite(payload.exp) ||
+    typeof payload.iat !== 'number' ||
+    !Number.isFinite(payload.iat) ||
+    (payload.grace !== undefined &&
+      (typeof payload.grace !== 'number' || !Number.isFinite(payload.grace) || payload.grace < 0))
+  ) {
     return { ok: false, reason: 'payload_malformed' }
   }
 

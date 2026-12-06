@@ -3,13 +3,18 @@
 <title>AmbiFlux</title>
 <style>
   body { font: 14px system-ui, sans-serif; margin: 0; padding: 14px; width: 260px; background: #111; color: #eee; }
+  body.tab { width: auto; max-width: 340px; margin: 48px auto; padding: 20px; border: 1px solid #2a2a2a; border-radius: 12px; }
   button { width: 100%; padding: 10px; margin-top: 8px; border: 0; border-radius: 8px; font: inherit; cursor: pointer; }
+  button:disabled { opacity: 0.6; cursor: wait; }
   #start { background: #3b82f6; color: #fff; }
   #stop { background: #333; color: #eee; }
   #serial { background: #222; color: #eee; }
+  #hint { color: #a3a3a3; margin-top: 6px; font-size: 12px; display: none; }
+  body.tab #hint { display: block; }
   #status { color: #9a9a9a; margin-top: 10px; font-size: 12px; white-space: pre-line; }
 </style>
 <strong>AmbiFlux</strong>
+<div id="hint">Seri port eşleştirme sekmesi. Port seçmek için aşağıdaki düğmeye tıklayın.</div>
 <button id="serial">Seri portu eşleştir</button>
 <button id="start">Yakalamayı başlat</button>
 <button id="stop">Durdur</button>

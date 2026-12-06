@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "description": "Ekranı takip eden ambilight motoru: yakalama, örnekleme ve seri port. Panel: ambiflux-revor.vercel.app",
   "minimum_chrome_version": "116",
-  "permissions": ["offscreen", "desktopCapture", "storage"],
+  "permissions": ["offscreen", "desktopCapture", "storage", "tabs"],
   "background": {
     "service_worker": "sw.js",
     "type": "module"

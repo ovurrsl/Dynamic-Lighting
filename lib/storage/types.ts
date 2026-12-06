@@ -30,6 +30,15 @@ export interface Preset {
   updatedAt: Date | string
 }
 
+export type ClaimActivationOutcome = 'created' | 'existing' | 'limit_reached' | 'not_found' | 'inactive'
+
+export interface ClaimActivationResult {
+  outcome: ClaimActivationOutcome
+  licenceStatus?: string
+  maxSeats: number
+  seatCount: number
+}
+
 export interface Storage {
   readonly driver: string
   close: () => Promise<void>
@@ -37,15 +46,14 @@ export interface Storage {
   getLicence: (key: string) => Promise<Licence | null>
   listActivations: (licenceKey: string) => Promise<Activation[]>
   /**
-   * Upsert one seat. `created` distinguishes a new seat from a returning one and
-   * MUST be decided atomically with the write - the seat-limit check in
-   * /v1/licence/activate depends on it. See the record_activation SQL function.
+   * Atomically verifies the licence is active, checks the seat cap under a
+   * row lock, and inserts or updates one activation seat.
    */
-  recordActivation: (input: {
+  claimActivation: (input: {
     licenceKey: string
     fingerprint: string
     appVersion?: string | null
-  }) => Promise<{ created: boolean }>
+  }) => Promise<ClaimActivationResult>
   deleteActivation: (input: { licenceKey: string, fingerprint: string }) => Promise<boolean>
   listPresets: (licenceKey: string) => Promise<Preset[]>
   putPreset: (input: {

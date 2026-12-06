@@ -190,10 +190,17 @@ test('the wizard\'s answer actually fixes the strip it describes', () => {
   }
 })
 
-test('rejects an unknown order, an override off the strip, a short frame and contradictory answers', () => {
+test('rejects an unknown order, an override off the strip, non-canonical override keys, a short frame and contradictory answers', () => {
   assert.throws(() => createColorOrder(LEDS, { order: 'rbz' as unknown as ColorOrder }), RangeError)
   assert.throws(() => createColorOrder(LEDS, { overrides: { 108: 'bgr' } }), RangeError)
   assert.throws(() => createColorOrder(LEDS, { overrides: { [-1]: 'bgr' } }), RangeError)
+  for (const badKey of ['', ' ', '01', '-1', '-0', '+1', '1.5', '1.0', '1e2']) {
+    assert.throws(
+      () => createColorOrder(LEDS, { overrides: { [badKey]: 'bgr' } as unknown as Record<number, ColorOrder> }),
+      RangeError,
+      `bad override key ${JSON.stringify(badKey)}`
+    )
+  }
   assert.throws(() => createColorOrder(LEDS, { overrides: { 0: 'nope' as unknown as ColorOrder } }), RangeError)
   assert.throws(() => createColorOrder(0), RangeError)
   assert.throws(() => createColorOrder(1.5), RangeError)

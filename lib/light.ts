@@ -75,6 +75,13 @@ export function encodeLinear8 (colors: Float32Array, out?: Uint8Array): Uint8Arr
   return bytes
 }
 
+function clampUint16 (v: number): number {
+  if (!Number.isFinite(v)) return 0
+  if (v <= 0) return 0
+  if (v >= 65535) return 65535
+  return Math.round(v)
+}
+
 /**
  * `Afx` payload from integer triples already scaled to 0..65535. Kept for the
  * control panel, which produces one colour from the picker as integers.
@@ -84,9 +91,9 @@ export function encodeAfxPayload (colors: Rgb[]): Uint8Array {
   const view = new DataView(payload.buffer)
   colors.forEach((color, index) => {
     const offset = index * 6
-    view.setUint16(offset, color.r, false)
-    view.setUint16(offset + 2, color.g, false)
-    view.setUint16(offset + 4, color.b, false)
+    view.setUint16(offset, clampUint16(color.r), false)
+    view.setUint16(offset + 2, clampUint16(color.g), false)
+    view.setUint16(offset + 4, clampUint16(color.b), false)
   })
   return payload
 }

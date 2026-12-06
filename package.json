@@ -5,14 +5,14 @@
   "description": "Screen-following ambilight: hosted control plane, browser capture engine and ESP32-S3 firmware",
   "license": "Apache-2.0",
   "engines": {
-    "node": ">=20.9"
+    "node": ">=22.6"
   },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "node --test \"test/*.test.ts\"",
+    "test": "node --experimental-strip-types --test \"test/*.test.ts\"",
     "keygen": "node scripts/keygen.mjs",
     "migrate": "node scripts/migrate.mjs",
     "build:extension": "node scripts/build-extension.mjs",
@@ -39,6 +39,7 @@
     "typescript": "^5.9.0"
   },
   "imports": {
+    "#app/*": "./app/*.ts",
     "#lib/*": "./lib/*.ts",
     "#data/*": "./data/*.ts",
     "#components/*": "./components/*.tsx",

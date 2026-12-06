@@ -1,3 +1,4 @@
+import { enforceRateLimit } from '#lib/auth'
 import { configProblems } from '#lib/config'
 import { json, withErrorHandling } from '#lib/http'
 import { getContext } from '#lib/server'
@@ -21,7 +22,10 @@ export const healthz = withErrorHandling(async (): Promise<Response> => json({ s
  * the start-up log. Serverless has no boot, so without this the only symptom of a
  * missing environment variable would be 500s with nothing to read.
  */
-export const readyz = withErrorHandling(async (): Promise<Response> => {
+export const readyz = withErrorHandling(async (request: Request): Promise<Response> => {
+  const limited = enforceRateLimit(request, 'readyz')
+  if (limited) return limited
+
   const problems = configProblems()
   if (problems) {
     return json({ status: 'misconfigured', problems }, 503)

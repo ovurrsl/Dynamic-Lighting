@@ -524,12 +524,20 @@ class LedSampler implements Sampler {
     const keys = (this.keys ??= new Int32Array(this.width * this.height))
 
     // .h:596-601: strictly greater, so the first bin to reach a count keeps
-    // the lead over a later bin that only ties it.
+    // the lead over a later bin that only ties it. Non-finite pixels are skipped
+    // so NaN cannot quantise into bin 0 and poison its mean.
     let best = 0
     let bestCount = 0
     for (let i = from; i < to; i++) {
       const p = idx[i]! * 3
-      const key = (quantise(data[p]!) << 10) | (quantise(data[p + 1]!) << 5) | quantise(data[p + 2]!)
+      const pr = data[p]!
+      const pg = data[p + 1]!
+      const pb = data[p + 2]!
+      if (!Number.isFinite(pr) || !Number.isFinite(pg) || !Number.isFinite(pb)) {
+        keys[i - from] = -1
+        continue
+      }
+      const key = (quantise(pr) << 10) | (quantise(pg) << 5) | quantise(pb)
       keys[i - from] = key
       const c = histogram[key]! + 1
       histogram[key] = c
@@ -537,6 +545,11 @@ class LedSampler implements Sampler {
         bestCount = c
         best = key
       }
+    }
+
+    if (bestCount === 0) {
+      black(out, o)
+      return
     }
 
     let r = 0
@@ -553,7 +566,10 @@ class LedSampler implements Sampler {
     out[o + 1] = g / bestCount
     out[o + 2] = b / bestCount
 
-    for (let i = 0; i < n; i++) histogram[keys[i]!] = 0
+    for (let i = 0; i < n; i++) {
+      const k = keys[i]!
+      if (k >= 0) histogram[k] = 0
+    }
   }
 
   /**

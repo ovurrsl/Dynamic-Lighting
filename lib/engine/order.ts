@@ -70,9 +70,9 @@ export function createColorOrder (count: number, options: ColorOrderOptions = {}
 
   const orders: ColorOrder[] = new Array<ColorOrder>(count).fill(base)
   for (const [at, order] of Object.entries(options.overrides ?? {})) {
-    const led = Number(at)
-    if (!Number.isInteger(led) || led < 0 || led >= count) {
-      throw new RangeError(`order: override index must be an integer 0..${count - 1}, got ${at}`)
+    const led = parseOverrideIndex(at)
+    if (led === null || led >= count) {
+      throw new RangeError(`order: override index must be an integer 0..${count - 1}, got ${JSON.stringify(at)}`)
     }
     requireOrder(order)
     orders[led] = order
@@ -145,6 +145,13 @@ export function deriveColorOrder (sawWhenRed: SeenChannel, sawWhenGreen: SeenCha
   // it is here so a future edit to the naming cannot silently produce garbage.
   requireOrder(order)
   return order
+}
+
+/** Parses a canonical non-negative integer object key, rejecting `""`, `"01"`, `"-1"`, `"1.5"`, etc. */
+export function parseOverrideIndex (key: string): number | null {
+  if (!/^(0|[1-9]\d*)$/.test(key)) return null
+  const index = Number(key)
+  return Number.isSafeInteger(index) ? index : null
 }
 
 function requireOrder (order: ColorOrder): void {

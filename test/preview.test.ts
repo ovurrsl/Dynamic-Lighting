@@ -18,9 +18,11 @@ test('a classic layout is framed at its own aspect ratio, a matrix at its cell g
 })
 
 test('a ratio that would collapse or flip the drawing falls back', () => {
-  for (const bad of [0, -1.5]) {
+  for (const bad of [0, -1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
     assert.equal(frameAspect(classic({ aspectRatio: bad })), LAYOUT_DEFAULTS.aspectRatio)
   }
+  assert.equal(frameAspect(matrix({ columns: Number.NaN, rows: 4 })), 0.25)
+  assert.equal(frameAspect(matrix({ columns: 8, rows: Number.POSITIVE_INFINITY })), 8)
 })
 
 test('the wire-order ramp never gives the last LED the first one hue', () => {

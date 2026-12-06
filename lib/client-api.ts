@@ -43,6 +43,41 @@ export class ApiError extends Error {
 }
 
 const TOKEN_STORAGE_KEY = 'ambiflux.licence.token'
+const REQUEST_TIMEOUT_MS = 4000
+
+/**
+ * Combines any caller-supplied AbortSignal with a bounded request timeout so a
+ * sleeping or unreachable control-plane host never hangs the panel indefinitely.
+ */
+function buildRequestSignal (external?: AbortSignal | null): AbortSignal | undefined {
+  const timeoutSignal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+    ? AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+    : undefined
+
+  if (external === undefined || external === null) return timeoutSignal
+  if (timeoutSignal === undefined) return external
+  if (typeof AbortSignal.any === 'function') {
+    return AbortSignal.any([external, timeoutSignal])
+  }
+
+  const controller = new AbortController()
+  const forward = (source: AbortSignal) => { controller.abort(source.reason) }
+  if (external.aborted) { forward(external); return controller.signal }
+  if (timeoutSignal.aborted) { forward(timeoutSignal); return controller.signal }
+  external.addEventListener('abort', () => { forward(external) }, { once: true })
+  timeoutSignal.addEventListener('abort', () => { forward(timeoutSignal) }, { once: true })
+  return controller.signal
+}
+
+/**
+ * Returns true only when the server definitively rejected the stored token as
+ * unknown, revoked, or invalid (401/403/404). Network, timeout, 429, and 5xx
+ * failures are transient and must not wipe the user's stored token.
+ */
+export function isTokenInvalidError (error: unknown): boolean {
+  return error instanceof ApiError &&
+    (error.status === 401 || error.status === 403 || error.status === 404)
+}
 
 /**
  * localStorage can throw (private windows, blocked site data), and a control
@@ -67,8 +102,10 @@ export function storeToken (token: string | null): void {
 }
 
 async function request<T> (path: string, init: RequestInit = {}): Promise<T> {
+  const signal = buildRequestSignal(init.signal)
   const response = await fetch(path, {
     ...init,
+    ...(signal === undefined ? {} : { signal }),
     headers: {
       ...(init.body === undefined ? {} : { 'content-type': 'application/json' }),
       ...init.headers
@@ -95,17 +132,23 @@ async function request<T> (path: string, init: RequestInit = {}): Promise<T> {
 export async function activate (
   licenceKey: string,
   fingerprint: string,
-  appVersion: string
+  appVersion: string,
+  options?: { signal?: AbortSignal }
 ): Promise<LicenceGrant> {
   return request<LicenceGrant>('/v1/licence/activate', {
     method: 'POST',
+    signal: options?.signal,
     body: JSON.stringify({ licenceKey, fingerprint, appVersion })
   })
 }
 
-export async function refresh (token: string): Promise<LicenceGrant> {
+export async function refresh (
+  token: string,
+  options?: { signal?: AbortSignal }
+): Promise<LicenceGrant> {
   return request<LicenceGrant>('/v1/licence/refresh', {
     method: 'POST',
+    signal: options?.signal,
     body: JSON.stringify({ token })
   })
 }

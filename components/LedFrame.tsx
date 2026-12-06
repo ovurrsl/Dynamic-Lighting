@@ -35,33 +35,39 @@ export function LedFrame ({
   label: string
 }) {
   const width = 1000
-  const height = Math.max(1, Math.round(width / aspectRatio))
+  const safeAspect = Number.isFinite(aspectRatio) && aspectRatio > 0 ? aspectRatio : 16 / 9
+  const height = Math.max(1, Math.round(width / safeAspect))
   const count = rects.length
   // Two frames on one page would otherwise share a filter id, and the second
   // would silently take the first one's blur.
   const blur = `${useId()}-glow`
 
-  const body = rects.map((rect, at) => {
+  const cells: Array<{
+    at: number
+    x: number
+    y: number
+    w: number
+    h: number
+    fill: string
+  }> = []
+
+  for (let at = 0; at < count; at += 1) {
+    const rect = rects[at]
+    if (rect === undefined) continue
     const w = (rect.xMax - rect.xMin) * width
     const h = (rect.yMax - rect.yMin) * height
     // A blacklisted LED is a zero-area rectangle on purpose: it keeps its wire
     // index, because every later LED's position depends on it.
-    if (w <= 0 || h <= 0) return null
-    return (
-      <rect
-        fill={colorAt(at, count)}
-        height={h}
-        key={at}
-        stroke={outlineFirst && at === 0 ? 'white' : 'none'}
-        strokeWidth={outlineFirst && at === 0 ? 3 : 0}
-        width={w}
-        x={rect.xMin * width}
-        y={rect.yMin * height}
-      >
-        <title>{`LED ${at}`}</title>
-      </rect>
-    )
-  })
+    if (w <= 0 || h <= 0) continue
+    cells.push({
+      at,
+      x: rect.xMin * width,
+      y: rect.yMin * height,
+      w,
+      h,
+      fill: colorAt(at, count)
+    })
+  }
 
   return (
     <svg
@@ -86,10 +92,45 @@ export function LedFrame ({
         x={1}
         y={1}
       />
-      {/* The blur goes BEHIND a crisp copy; blurring the LEDs themselves would
-          spread them out instead of making them glow. */}
-      {glow && <g aria-hidden filter={`url(#${blur})`} opacity={0.9}>{body}</g>}
-      <g>{body}</g>
+      {/*
+        The blur goes BEHIND a crisp copy; blurring the LEDs themselves would
+        spread them out instead of making them glow. Omit <title> nodes inside
+        the decorative aria-hidden layer so the DOM and accessibility tree stay lean.
+      */}
+      {glow && (
+        <g aria-hidden filter={`url(#${blur})`} opacity={0.9}>
+          {cells.map((cell) => (
+            <rect
+              fill={cell.fill}
+              height={cell.h}
+              key={cell.at}
+              stroke="none"
+              width={cell.w}
+              x={cell.x}
+              y={cell.y}
+            />
+          ))}
+        </g>
+      )}
+      <g>
+        {cells.map((cell) => {
+          const isFirst = outlineFirst && cell.at === 0
+          return (
+            <rect
+              fill={cell.fill}
+              height={cell.h}
+              key={cell.at}
+              stroke={isFirst ? 'white' : 'rgb(255 255 255 / 0.12)'}
+              strokeWidth={isFirst ? 3 : 1}
+              width={cell.w}
+              x={cell.x}
+              y={cell.y}
+            >
+              <title>{`LED ${cell.at}`}</title>
+            </rect>
+          )
+        })}
+      </g>
     </svg>
   )
 }

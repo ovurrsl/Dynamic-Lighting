@@ -1,6 +1,13 @@
 import { EXTENSION_ID } from '#data/extension'
 import { parseEngineConfig, type EngineConfig } from '#lib/engine/config'
-import type { EngineStats, EngineState, Message } from '#lib/extension/messages'
+import {
+  isMessage,
+  type ColorControlMode,
+  type EngineStats,
+  type EngineState,
+  type Message,
+  type SolidColorCommand
+} from '#lib/extension/messages'
 
 /**
  * The panel's side of the extension conversation.
@@ -40,19 +47,38 @@ function runtime (): ExternalRuntime | null {
   return rt !== undefined && typeof rt.sendMessage === 'function' ? rt as ExternalRuntime : null
 }
 
-/** Sends one message and resolves with the reply, or rejects with the runtime's error. */
+const EXTENSION_TIMEOUT_MS = 3000
+
+/** Sends one message and resolves with the reply, or rejects with the runtime's error or timeout. */
 function send (message: Message): Promise<unknown> {
   const rt = runtime()
   if (rt === null) return Promise.reject(new Error('no-runtime'))
   return new Promise((resolve, reject) => {
+    let settled = false
+    const timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      reject(new Error('eklenti yanıt vermedi (zaman aşımı)'))
+    }, EXTENSION_TIMEOUT_MS)
+
+    const settle = (fn: () => void) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      fn()
+    }
+
     try {
       rt.sendMessage(EXTENSION_ID, message, (response) => {
         const error = rt.lastError
-        if (error !== undefined && error !== null) reject(new Error(error.message ?? 'extension unreachable'))
-        else resolve(response)
+        if (error !== undefined && error !== null) {
+          settle(() => reject(new Error(error.message ?? 'extension unreachable')))
+        } else {
+          settle(() => resolve(response))
+        }
       })
     } catch (error) {
-      reject(error instanceof Error ? error : new Error(String(error)))
+      settle(() => reject(error instanceof Error ? error : new Error(String(error))))
     }
   })
 }
@@ -134,4 +160,37 @@ export async function saveConfig (config: EngineConfig): Promise<string | null> 
   if (!isConfigReply(reply)) return 'eklenti beklenmeyen bir yanıt verdi'
   if (reply.error !== undefined) return reply.error
   return reply.config === null ? 'eklenti yapılandırmayı kabul etmedi' : null
+}
+
+function isColorReply (value: unknown): value is Extract<Message, { type: 'ambiflux/color-reply' }> {
+  return isMessage(value) && value.type === 'ambiflux/color-reply'
+}
+
+/**
+ * Sends a live colour / capture-override command to the extension. Never throws;
+ * missing runtime or unexpected replies come back as `{ ok: false, error }`.
+ */
+export async function sendColorCommand (
+  command: SolidColorCommand
+): Promise<{ ok: boolean; mode: ColorControlMode; error?: string }> {
+  let reply: unknown
+  try {
+    reply = await send({ type: 'ambiflux/color', target: 'sw', command })
+  } catch (error) {
+    return {
+      ok: false,
+      mode: command.mode,
+      error: error instanceof Error ? error.message : String(error)
+    }
+  }
+  if (!isColorReply(reply)) {
+    return {
+      ok: false,
+      mode: command.mode,
+      error: 'eklenti beklenmeyen bir yanıt verdi'
+    }
+  }
+  return reply.error !== undefined
+    ? { ok: reply.ok, mode: reply.mode, error: reply.error }
+    : { ok: reply.ok, mode: reply.mode }
 }

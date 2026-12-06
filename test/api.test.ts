@@ -365,3 +365,208 @@ test('an unexpected storage failure becomes a logged 500, not a stack trace', as
     console.error = originalError
   }
 })
+
+test('presets reject revoked and missing licences even with a valid token', async () => {
+  const { storage } = harness()
+
+  const activated = await activate('AF-OK-0001', 'fingerprint-revokepreset1')
+  const auth = bearer((await readBody(activated)).token)
+
+  const seeded = await putPreset(
+    bodyRequest('PUT', '/v1/presets/saved', { name: 'Saved', payload: { schemaVersion: 1 } }, auth),
+    'saved'
+  )
+  assert.equal(seeded.status, 200)
+
+  storage.upsertLicence({ key: 'AF-OK-0001', status: 'revoked', maxSeats: 2, features: [] })
+
+  const listRes = await call(listPresets, getRequest('/v1/presets', auth))
+  assert.equal(listRes.status, 403)
+  assert.equal((await readBody(listRes)).error, 'licence_revoked')
+
+  const putRes = await putPreset(
+    bodyRequest('PUT', '/v1/presets/saved', { name: 'Updated', payload: { schemaVersion: 1 } }, auth),
+    'saved'
+  )
+  assert.equal(putRes.status, 403)
+  assert.equal((await readBody(putRes)).error, 'licence_revoked')
+
+  const delRes = await deletePreset(deleteRequest('/v1/presets/saved', auth), 'saved')
+  assert.equal(delRes.status, 403)
+  assert.equal((await readBody(delRes)).error, 'licence_revoked')
+
+  const missingToken = signToken(loadPrivateKey(SIGNING.privateKey), {
+    licenceKey: 'AF-DELETED-1',
+    fingerprint: 'fingerprint-deleted00001',
+    tier: 'pro',
+    features: [],
+    ttlSeconds: 86400,
+    graceSeconds: 86400
+  }).token
+  const missingAuth = bearer(missingToken)
+
+  assert.equal((await call(listPresets, getRequest('/v1/presets', missingAuth))).status, 404)
+  assert.equal(
+    (await putPreset(bodyRequest('PUT', '/v1/presets/x', { name: 'X', payload: {} }, missingAuth), 'x')).status,
+    404
+  )
+  assert.equal((await deletePreset(deleteRequest('/v1/presets/x', missingAuth), 'x')).status, 404)
+})
+
+test('presets accept tokens within grace and reject tokens expired past grace', async () => {
+  const { context } = harness()
+  const privateKey = loadPrivateKey(SIGNING.privateKey)
+  const now = Math.floor(Date.now() / 1000)
+
+  const withinGrace = signToken(
+    privateKey,
+    {
+      licenceKey: 'AF-OK-0001',
+      fingerprint: 'fingerprint-grace-00000001',
+      tier: 'pro',
+      features: ['hdr'],
+      ttlSeconds: context.config.licence.ttlSeconds,
+      graceSeconds: context.config.licence.graceSeconds
+    },
+    now - context.config.licence.ttlSeconds - 3600
+  )
+  const okRes = await call(listPresets, getRequest('/v1/presets', bearer(withinGrace.token)))
+  assert.equal(okRes.status, 200)
+
+  const pastGrace = signToken(
+    privateKey,
+    {
+      licenceKey: 'AF-OK-0001',
+      fingerprint: 'fingerprint-pastgrace-0001',
+      tier: 'pro',
+      features: ['hdr'],
+      ttlSeconds: context.config.licence.ttlSeconds,
+      graceSeconds: context.config.licence.graceSeconds
+    },
+    now - context.config.licence.ttlSeconds - context.config.licence.graceSeconds - 60
+  )
+  const expiredRes = await call(listPresets, getRequest('/v1/presets', bearer(pastGrace.token)))
+  assert.equal(expiredRes.status, 401)
+  assert.equal((await readBody(expiredRes)).error, 'token_expired')
+})
+
+test('concurrent activations for the last seat succeed once without leaking seats', async () => {
+  const { storage } = harness()
+
+  const first = await activate('AF-OK-0001', 'fingerprint-race-base001')
+  assert.equal(first.status, 200)
+
+  const contenders = await Promise.all(
+    ['a', 'b', 'c', 'd', 'e'].map((tag) =>
+      activate('AF-OK-0001', `fingerprint-race-contender-${tag}`)
+    )
+  )
+
+  const statuses = contenders.map((res) => res.status)
+  assert.equal(statuses.filter((status) => status === 200).length, 1)
+  assert.equal(statuses.filter((status) => status === 403).length, 4)
+
+  const activations = await storage.listActivations('AF-OK-0001')
+  assert.equal(activations.length, 2)
+})
+
+test('refresh enforces maxSeats when a seat was deleted or maxSeats was lowered', async () => {
+  const { storage } = harness()
+
+  const seat1 = await readBody(await activate('AF-OK-0001', 'fingerprint-refseat-0001'))
+  const seat2 = await readBody(await activate('AF-OK-0001', 'fingerprint-refseat-0002'))
+
+  await storage.deleteActivation({ licenceKey: 'AF-OK-0001', fingerprint: 'fingerprint-refseat-0001' })
+  const seat3 = await activate('AF-OK-0001', 'fingerprint-refseat-0003')
+  assert.equal(seat3.status, 200)
+
+  const reclaimed = await call(refreshHandler, bodyRequest('POST', '/v1/licence/refresh', { token: seat1.token }))
+  assert.equal(reclaimed.status, 403)
+  assert.equal((await readBody(reclaimed)).error, 'seat_limit_reached')
+
+  storage.upsertLicence({ key: 'AF-OK-0001', status: 'active', maxSeats: 1, features: ['hdr'] })
+  await storage.deleteActivation({ licenceKey: 'AF-OK-0001', fingerprint: 'fingerprint-refseat-0002' })
+
+  const loweredReject = await call(refreshHandler, bodyRequest('POST', '/v1/licence/refresh', { token: seat2.token }))
+  assert.equal(loweredReject.status, 403)
+  assert.equal((await readBody(loweredReject)).error, 'seat_limit_reached')
+
+  const existingRefresh = await call(
+    refreshHandler,
+    bodyRequest('POST', '/v1/licence/refresh', { token: (await readBody(seat3)).token })
+  )
+  assert.equal(existingRefresh.status, 200)
+})
+
+test('readyz and updatesManifest enforce rate limits', async () => {
+  harness({ RATE_LIMIT_MAX: '2' })
+
+  assert.equal((await call(readyz, getRequest('/readyz'))).status, 200)
+  assert.equal((await call(readyz, getRequest('/readyz'))).status, 200)
+  const limitedReadyz = await call(readyz, getRequest('/readyz'))
+  assert.equal(limitedReadyz.status, 429)
+  assert.equal((await readBody(limitedReadyz)).error, 'rate_limit_exceeded')
+
+  assert.equal((await call(updatesManifest, getRequest('/v1/updates/manifest'))).status, 200)
+  assert.equal((await call(updatesManifest, getRequest('/v1/updates/manifest'))).status, 200)
+  const limitedUpdates = await call(updatesManifest, getRequest('/v1/updates/manifest'))
+  assert.equal(limitedUpdates.status, 429)
+  assert.equal((await readBody(limitedUpdates)).error, 'rate_limit_exceeded')
+})
+
+test('oversized bodies return 413 and empty appVersion is rejected', async () => {
+  harness()
+
+  const largeAuthBody = JSON.stringify({
+    licenceKey: 'AF-OK-0001',
+    fingerprint: 'fingerprint-largebody001',
+    pad: 'x'.repeat(9000)
+  })
+  const authTooBig = await call(activateHandler, bodyRequest('POST', '/v1/licence/activate', largeAuthBody))
+  assert.equal(authTooBig.status, 413)
+  assert.equal((await readBody(authTooBig)).error, 'payload_too_large')
+
+  const emptyAppVersion = await activate('AF-OK-0001', 'fingerprint-emptyver0001', '')
+  assert.equal(emptyAppVersion.status, 400)
+  assert.equal((await readBody(emptyAppVersion)).error, 'validation_failed')
+
+  const token = (await readBody(await activate('AF-OK-0001', 'fingerprint-presetcap001'))).token
+  const auth = bearer(token)
+
+  const hugePreset = JSON.stringify({
+    name: 'Huge',
+    payload: { schemaVersion: 1, blob: 'x'.repeat(70_000) }
+  })
+  const presetTooBig = await putPreset(bodyRequest('PUT', '/v1/presets/huge', hugePreset, auth), 'huge')
+  assert.equal(presetTooBig.status, 413)
+  assert.equal((await readBody(presetTooBig)).error, 'payload_too_large')
+})
+
+test('presets enforce a 50-preset limit per licence while allowing updates', async () => {
+  harness()
+
+  const token = (await readBody(await activate('AF-OK-0001', 'fingerprint-preset500001'))).token
+  const auth = bearer(token)
+
+  for (let i = 0; i < 50; i += 1) {
+    const id = `preset-${String(i).padStart(2, '0')}`
+    const res = await putPreset(
+      bodyRequest('PUT', `/v1/presets/${id}`, { name: `Preset ${i}`, payload: { schemaVersion: 1 } }, auth),
+      id
+    )
+    assert.equal(res.status, 200)
+  }
+
+  const overLimit = await putPreset(
+    bodyRequest('PUT', '/v1/presets/preset-50', { name: 'Preset 50', payload: { schemaVersion: 1 } }, auth),
+    'preset-50'
+  )
+  assert.equal(overLimit.status, 403)
+  assert.equal((await readBody(overLimit)).error, 'preset_limit_reached')
+
+  const updateExisting = await putPreset(
+    bodyRequest('PUT', '/v1/presets/preset-00', { name: 'Preset 0 Updated', payload: { schemaVersion: 1 } }, auth),
+    'preset-00'
+  )
+  assert.equal(updateExisting.status, 200)
+})

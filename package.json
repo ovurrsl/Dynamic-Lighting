@@ -12,6 +12,7 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
     "test": "node --experimental-strip-types --test \"test/*.test.ts\"",
     "build:extension": "node scripts/build-extension.mjs",
     "typecheck:extension": "tsc -p extension --noEmit"
@@ -25,6 +26,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/chrome": "^0.2.9",
     "@types/node": "^22.18.0",
@@ -32,8 +34,10 @@
     "@types/react-dom": "^19.3.0",
     "@types/w3c-web-serial": "^1.0.8",
     "esbuild": "^0.28.2",
+    "eslint": "^10.16.0",
     "tailwindcss": "^4.3.5",
-    "typescript": "^5.9.0"
+    "typescript": "^5.9.0",
+    "typescript-eslint": "^8.74.0"
   },
   "imports": {
     "#app/*": "./app/*.ts",

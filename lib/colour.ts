@@ -2,7 +2,7 @@ import type { Color } from '@heroui/react'
 
 import { type Rgb, srgbToLinear } from '#lib/light'
 
-export { encodeAfxPayload, linearToSrgb, srgbToLinear, type Rgb } from '#lib/light'
+export { srgbToLinear } from '#lib/light'
 
 /**
  * Conversions between React Aria's `Color` and the wire. The pure maths lives
@@ -33,10 +33,6 @@ export function toLinear16 (color: Color): Rgb {
     g: Math.round(srgbToLinear(g / 255) * 65535),
     b: Math.round(srgbToLinear(b / 255) * 65535)
   }
-}
-
-export function toCss (color: Color): string {
-  return color.toString('css')
 }
 
 export function toHex (color: Color): string {

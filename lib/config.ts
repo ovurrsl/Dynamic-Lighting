@@ -2,6 +2,10 @@ export interface AppConfig {
   nodeEnv: string
   isProduction: boolean
   logLevel: string
+  /**
+   * TODO(roadmap): nothing writes Access-Control-Allow-Origin yet. Apply this
+   * list on API responses when the request Origin is one of these values.
+   */
   corsOrigins: string[]
   rateLimit: { max: number, windowMs: number }
   /**

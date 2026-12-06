@@ -62,7 +62,11 @@ import type { LedColors } from '#lib/engine/types'
  *    so it is treated as zero.
  */
 
-/** 8-bit codes, the Adalight/AWA path. */
+/**
+ * 8-bit codes, the Adalight/AWA path.
+ * TODO(roadmap): no sender uses this yet. A stock Adalight sketch would dither
+ * here at 255 levels; the Afx path dithers in firmware instead.
+ */
 export const LEVELS_8BIT = 255
 /** 16-bit codes, the `Afx` wire. The strip dither is {@link stepTemporalDither16}, not this scale. */
 export const LEVELS_16BIT = 65535

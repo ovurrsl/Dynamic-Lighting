@@ -133,7 +133,7 @@ describe('browser-capture', () => {
   })
 
   it('maps top and bottom screen regions to top and bottom LEDs', () => {
-    let now = 0
+    const now = 0
     const config: EngineConfig = {
       layout: {
         kind: 'classic',

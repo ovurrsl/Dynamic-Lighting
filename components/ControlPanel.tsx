@@ -176,6 +176,7 @@ export function ControlPanel () {
   const [browserCaptureFps, setBrowserCaptureFps] = useState(0)
   const [extStarting, setExtStarting] = useState(false)
   const [captureError, setCaptureError] = useState<string | null>(null)
+  const [repickHint, setRepickHint] = useState<string | null>(null)
 
   const mountedRef = useRef(true)
   const colorSeqRef = useRef(0)
@@ -235,6 +236,18 @@ export function ControlPanel () {
         setBrowserPreviewHex(null)
         setBrowserCaptureFps(0)
         setCaptureError(err)
+      },
+      onNeedsRepick: (reason) => {
+        if (!mountedRef.current) return
+        if (reason === null) {
+          setRepickHint(null)
+          return
+        }
+        setRepickHint(reason === 'muted'
+          ? 'Kaynak boyanmıyor. Ekranı yeniden seçin.'
+          : reason === 'black'
+            ? 'Kare siyah. Küçültülmüş pencere Windows’ta boyanmaz; DRM film de siyah gelir. Monitörün tamamını seçin.'
+            : 'Kare dondu. Kaynağı yeniden seçin.')
       }
     })
     browserCaptureRef.current = capture
@@ -736,6 +749,16 @@ export function ControlPanel () {
                   </Chip>
                 )}
               </div>
+
+              {repickHint !== null && (
+                <Alert role="status" status="warning">
+                  <Alert.Indicator />
+                  <Alert.Content>
+                    <Alert.Title>Kaynağı yeniden seçin</Alert.Title>
+                    <Alert.Description>{repickHint}</Alert.Description>
+                  </Alert.Content>
+                </Alert>
+              )}
 
               {captureError !== null && (
                 <Alert role="alert" status="danger">

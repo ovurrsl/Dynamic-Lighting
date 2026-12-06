@@ -8,6 +8,7 @@ import { HEADER_SIZE, encodeAfx, frameSize } from '#lib/engine/protocol'
 import { createSampler, type SampleMode, type Sampler } from '#lib/engine/sample'
 import { createSmoother, type Smoother } from '#lib/engine/smooth'
 import { createArrivalMeter } from '#lib/engine/stats'
+import { createFrameHealth, type FrameProblem } from '#lib/capture-health'
 import { NO_BORDER, allocLedColors, fillLedColors, type Border, type LedColors, type LedRect } from '#lib/engine/types'
 
 export const CAPTURE_GRID_W = 128
@@ -337,6 +338,12 @@ export interface BrowserCaptureOptions {
   onWireFrame?: (wireFrame: Uint8Array) => void
   onEnded?: () => void
   onError?: (error: string) => void
+  /**
+   * The source went mute, black, or frozen. `null` clears a mute prompt.
+   * A minimised window is not painted on Windows, and DRM video is black.
+   * Picking the whole monitor again is the recovery. This is not a native helper.
+   */
+  onNeedsRepick?: (reason: FrameProblem | 'muted' | null) => void
 }
 
 export interface BrowserCapture {
@@ -354,6 +361,24 @@ type VideoWithRvfc = HTMLVideoElement & {
   cancelVideoFrameCallback?: (handle: number) => void
 }
 
+interface TrackProcessor {
+  readable: ReadableStream<VideoFrame>
+}
+
+function openFrameWorker (track: MediaStreamTrack): Worker | null {
+  if (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined') return null
+  const Processor = (globalThis as { MediaStreamTrackProcessor?: new (init: { track: MediaStreamTrack }) => TrackProcessor }).MediaStreamTrackProcessor
+  if (Processor === undefined) return null
+  try {
+    const processor = new Processor({ track })
+    const worker = new Worker(new URL('./capture-frame-worker.ts', import.meta.url), { type: 'module' })
+    worker.postMessage({ type: 'start', readable: processor.readable }, [processor.readable])
+    return worker
+  } catch {
+    return null
+  }
+}
+
 function describeDisplayError (error: unknown): { cancelled: boolean; message: string } {
   const name = error instanceof Error ? error.name : ''
   const message = error instanceof Error ? error.message : String(error)
@@ -365,9 +390,11 @@ function describeDisplayError (error: unknown): { cancelled: boolean; message: s
 
 /**
  * Browser-side screen capture controller using `navigator.mediaDevices.getDisplayMedia`.
- * Pumps video frames through a hidden `<video>` + `128x72` `<canvas>` into
- * `createBrowserCapturePipeline`, driving Web Serial at up to 120 Hz while
- * throttling UI preview/FPS callbacks to ~15 Hz.
+ * Prefers a worker fed by `MediaStreamTrackProcessor`. That reader is not a
+ * document, so hiding the tab does not throttle it. Browsers without that API
+ * fall back to a hidden `<video>`, which a background tab will throttle.
+ * `displaySurface: 'monitor'` is a hint only. A minimised window is not
+ * painted on Windows. DRM video captures black. Both surface a re-pick prompt.
  */
 export function createBrowserCapture (options: BrowserCaptureOptions): BrowserCapture {
   const clock = (): number => performance.now()
@@ -386,10 +413,16 @@ export function createBrowserCapture (options: BrowserCaptureOptions): BrowserCa
   let rvfcId: number | null = null
   let pumpTimer: ReturnType<typeof setInterval> | null = null
   let tickTimer: ReturnType<typeof setInterval> | null = null
+  let frameWorker: Worker | null = null
   let lastUiEmitAt = -Infinity
   let forceUiEmit = true
 
   const clearResources = (): void => {
+    if (frameWorker !== null) {
+      frameWorker.onmessage = null
+      frameWorker.terminate()
+      frameWorker = null
+    }
     if (pumpTimer !== null) {
       clearInterval(pumpTimer)
       pumpTimer = null
@@ -476,7 +509,11 @@ export function createBrowserCapture (options: BrowserCaptureOptions): BrowserCa
       let acquired: MediaStream
       try {
         acquired = await navigator.mediaDevices.getDisplayMedia({
-          video: { frameRate: { ideal: 60 } },
+          // Hint only. The browser may still offer a window or a tab.
+          video: {
+            frameRate: { ideal: 60 },
+            displaySurface: 'monitor'
+          } as MediaTrackConstraints,
           audio: false
         })
       } catch (error) {
@@ -526,35 +563,64 @@ export function createBrowserCapture (options: BrowserCaptureOptions): BrowserCa
         stopInternal(true)
         options.onEnded?.()
       }, { once: true })
+      track.addEventListener('mute', () => {
+        if (gen !== generation || !running) return
+        options.onNeedsRepick?.('muted')
+      })
+      track.addEventListener('unmute', () => {
+        if (gen !== generation || !running) return
+        options.onNeedsRepick?.(null)
+      })
 
-      try {
-        await videoEl.play()
-      } catch {
-        // play() may resolve or reject depending on autoplay policy even for muted streams;
-        // if the stream is still active, frames arrive once metadata is ready.
-      }
-
-      if (gen !== generation || !running) {
-        return { ok: false, cancelled: true }
-      }
-
-      if (typeof videoEl.requestVideoFrameCallback === 'function') {
-        const onFrameCb = () => {
+      const worker = openFrameWorker(track)
+      if (worker !== null) {
+        frameWorker = worker
+        const health = createFrameHealth()
+        worker.onmessage = (event: MessageEvent<{ type: string, rgba?: ArrayBuffer, message?: string }>) => {
           if (gen !== generation || !running) return
-          captureVideoFrame(clock())
-          if (gen === generation && running && videoEl.requestVideoFrameCallback !== undefined) {
-            rvfcId = videoEl.requestVideoFrameCallback(onFrameCb)
+          if (event.data.type === 'frame' && event.data.rgba !== undefined) {
+            const rgba = new Uint8ClampedArray(event.data.rgba)
+            const now = clock()
+            pipeline.processRgba(rgba, now)
+            emitTick(now)
+            const problem = health.observe(rgba, now)
+            if (problem !== null) options.onNeedsRepick?.(problem)
+            return
+          }
+          if (event.data.type === 'error') {
+            options.onError?.(event.data.message ?? 'Kare okunamadı.')
           }
         }
-        rvfcId = videoEl.requestVideoFrameCallback(onFrameCb)
       } else {
-        pumpTimer = setInterval(() => {
-          if (gen !== generation || !running) return
-          captureVideoFrame(clock())
-        }, FALLBACK_CAPTURE_MS)
+        try {
+          await videoEl.play()
+        } catch {
+          // A muted element can still reject play(); frames arrive with metadata.
+        }
+
+        if (gen !== generation || !running) {
+          return { ok: false, cancelled: true }
+        }
+
+        if (typeof videoEl.requestVideoFrameCallback === 'function') {
+          const onFrameCb = () => {
+            if (gen !== generation || !running) return
+            captureVideoFrame(clock())
+            if (gen === generation && running && videoEl.requestVideoFrameCallback !== undefined) {
+              rvfcId = videoEl.requestVideoFrameCallback(onFrameCb)
+            }
+          }
+          rvfcId = videoEl.requestVideoFrameCallback(onFrameCb)
+        } else {
+          pumpTimer = setInterval(() => {
+            if (gen !== generation || !running) return
+            captureVideoFrame(clock())
+          }, FALLBACK_CAPTURE_MS)
+        }
       }
 
-      // Keep smoother transitions advancing even when screen content is static.
+      // The smoother still advances when the picture is still. This does not
+      // read pixels; the worker (or the fallback above) does that.
       tickTimer = setInterval(() => {
         if (gen !== generation || !running) return
         emitTick(clock())

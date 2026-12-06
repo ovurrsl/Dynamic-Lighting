@@ -27,5 +27,7 @@ test('.env.example and .env.local.example list the same variable names', () => {
     'RATE_LIMIT_WINDOW_MS'
   ])
   assert.equal(server.includes('LICENCE_'), false)
+  assert.equal(local.includes('LICENCE_'), false)
+  assert.equal(server.includes('SUPABASE_'), false)
   assert.equal(local.includes('SUPABASE_'), false)
 })

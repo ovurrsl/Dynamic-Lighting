@@ -100,7 +100,7 @@ Zorluk = bizim kod tabanımıza ekleme maliyeti, Hyperion'daki karmaşıklık de
 ### Kademe 0 — elimizde olanlar
 
 Bu oturumda yapıldı: Ed25519 lisans, profil CRUD, HeroUI paneli, `lib/light.ts`
-(sRGB↔doğrusal, 16-bit BE `Afx` yükü), Supabase şeması.
+(sRGB↔doğrusal, 16-bit BE `Afx` yükü).
 
 ### Kademe 1 — saf fonksiyonlar, bağımlılık yok (birkaç gün, en yüksek getiri)
 

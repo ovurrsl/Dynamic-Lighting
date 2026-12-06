@@ -25,7 +25,7 @@ HeroUI v3 React ve React Aria üstündedir ([HeroUI v3](https://www.heroui.com/)
 
 Kaynaklar: [Next.js self-hosting](https://nextjs.org/docs/app/guides/self-hosting), [HeroUI](https://www.heroui.com/).
 
-Ekran yakalama, Worker, Web Serial ve eklenti çatıdan bağımsızdır. Lisans API’si kalktı. Supabase yok.
+Ekran yakalama, Worker, Web Serial ve eklenti çatıdan bağımsızdır. Lisans API’si kalktı. Veritabanı yoktur.
 
 ## Öneri
 

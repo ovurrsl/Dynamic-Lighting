@@ -33,7 +33,7 @@ docker compose up --build
 ```
 
 İmaj `output: 'standalone'` çıktısını kök olmayan kullanıcıyla çalıştırır.
-Sağlık kontrolü `GET /healthz` üzerindedir. Compose Postgres kurmaz.
+Sağlık kontrolü `GET /healthz` üzerindedir. Compose ek servis açmaz.
 
 ## Ortam değişkenleri
 

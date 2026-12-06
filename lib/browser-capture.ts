@@ -344,6 +344,8 @@ export interface BrowserCaptureOptions {
    * Picking the whole monitor again is the recovery. This is not a native helper.
    */
   onNeedsRepick?: (reason: FrameProblem | 'muted' | null) => void
+  /** About twice a second, the latest 128×72 frame, for an optional classifier. */
+  onSample?: (rgba: Uint8ClampedArray, width: number, height: number) => void
 }
 
 export interface BrowserCapture {
@@ -414,6 +416,7 @@ export function createBrowserCapture (options: BrowserCaptureOptions): BrowserCa
   let pumpTimer: ReturnType<typeof setInterval> | null = null
   let tickTimer: ReturnType<typeof setInterval> | null = null
   let frameWorker: Worker | null = null
+  let lastSampleAt = -Infinity
   let lastUiEmitAt = -Infinity
   let forceUiEmit = true
 
@@ -449,12 +452,20 @@ export function createBrowserCapture (options: BrowserCaptureOptions): BrowserCa
     }
   }
 
+  const maybeSample = (rgba: Uint8ClampedArray, now: number): void => {
+    if (options.onSample === undefined) return
+    if (now - lastSampleAt < 2000) return
+    lastSampleAt = now
+    options.onSample(rgba, CAPTURE_GRID_W, CAPTURE_GRID_H)
+  }
+
   const emitTick = (now = clock()): void => {
     if (!running) return
     const emitted = pipeline.tick(now)
     if (emitted === null) return
     outputs.mark(now)
     options.onWireFrame?.(emitted.wireFrame)
+    // Sampling is driven by new pictures, not by this smoother tick.
     if (forceUiEmit || now - lastUiEmitAt >= PREVIEW_INTERVAL_MS) {
       lastUiEmitAt = now
       forceUiEmit = false
@@ -474,6 +485,7 @@ export function createBrowserCapture (options: BrowserCaptureOptions): BrowserCa
       const image = ctx.getImageData(0, 0, CAPTURE_GRID_W, CAPTURE_GRID_H)
       pipeline.processRgba(image.data, now)
       emitTick(now)
+      maybeSample(image.data, now)
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error)
       stopInternal(true)
@@ -583,6 +595,7 @@ export function createBrowserCapture (options: BrowserCaptureOptions): BrowserCa
             const now = clock()
             pipeline.processRgba(rgba, now)
             emitTick(now)
+            maybeSample(rgba, now)
             const problem = health.observe(rgba, now)
             if (problem !== null) options.onNeedsRepick?.(problem)
             return

@@ -19,6 +19,7 @@ import {
   Select,
   Slider,
   Surface,
+  Switch,
   TextField,
   parseColor,
   Toast,
@@ -177,6 +178,9 @@ export function ControlPanel () {
   const [extStarting, setExtStarting] = useState(false)
   const [captureError, setCaptureError] = useState<string | null>(null)
   const [repickHint, setRepickHint] = useState<string | null>(null)
+  const [classifyOn, setClassifyOn] = useState(false)
+  const [contentKind, setContentKind] = useState<string | null>(null)
+  const classWorkerRef = useRef<Worker | null>(null)
 
   const mountedRef = useRef(true)
   const colorSeqRef = useRef(0)
@@ -237,6 +241,12 @@ export function ControlPanel () {
         setBrowserCaptureFps(0)
         setCaptureError(err)
       },
+      onSample: (rgba, width, height) => {
+        const worker = classWorkerRef.current
+        if (worker === null) return
+        const copy = rgba.slice()
+        worker.postMessage({ type: 'frame', rgba: copy.buffer, width, height }, [copy.buffer])
+      },
       onNeedsRepick: (reason) => {
         if (!mountedRef.current) return
         if (reason === null) {
@@ -262,6 +272,33 @@ export function ControlPanel () {
   useEffect(() => {
     browserCaptureRef.current?.setConfig(config)
   }, [config])
+
+  useEffect(() => {
+    try {
+      setClassifyOn(localStorage.getItem('ambiflux.classify') === '1')
+    } catch {
+      setClassifyOn(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!classifyOn) {
+      classWorkerRef.current?.terminate()
+      classWorkerRef.current = null
+      setContentKind(null)
+      return
+    }
+    const worker = new Worker(new URL('../lib/content-class-worker.ts', import.meta.url), { type: 'module' })
+    worker.onmessage = (event: MessageEvent<{ type?: string, kind?: string }>) => {
+      if (event.data.type === 'class' && event.data.kind !== undefined) setContentKind(event.data.kind)
+    }
+    worker.postMessage({ type: 'init' })
+    classWorkerRef.current = worker
+    return () => {
+      worker.terminate()
+      if (classWorkerRef.current === worker) classWorkerRef.current = null
+    }
+  }, [classifyOn])
 
   // Cloud Presets state
   const [presets, setPresets] = useState<LocalPreset[]>([])
@@ -749,6 +786,32 @@ export function ControlPanel () {
                   </Chip>
                 )}
               </div>
+
+              <Switch
+                isSelected={classifyOn}
+                size="sm"
+                onChange={(on) => {
+                  setClassifyOn(on)
+                  try {
+                    if (on) localStorage.setItem('ambiflux.classify', '1')
+                    else localStorage.removeItem('ambiflux.classify')
+                  } catch { /* ignore */ }
+                }}
+              >
+                <Switch.Content>
+                  <Switch.Control>
+                    <Switch.Thumb />
+                  </Switch.Control>
+                  İçerik sınıfı
+                </Switch.Content>
+              </Switch>
+              {contentKind !== null && (
+                <Chip size="sm" variant="soft">
+                  <Chip.Label>
+                    {contentKind === 'game' ? 'Oyun' : contentKind === 'film' ? 'Film' : 'Masaüstü'}
+                  </Chip.Label>
+                </Chip>
+              )}
 
               {repickHint !== null && (
                 <Alert role="status" status="warning">

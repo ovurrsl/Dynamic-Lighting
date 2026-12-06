@@ -1,0 +1,19 @@
+# İçerik sınıfı
+
+Bayrak kapalıyken sınıflandırıcı çalışmaz. Paneldeki anahtar `ambiflux.classify` anahtarıyla bu tarayıcıda durur. Varsayılan kapalıdır.
+
+Açıkken bir Worker, yakalanan kareyi seyrekleştirir. Sınıflar: `game`, `film`, `browser-desktop`.
+
+## Model yoksa
+
+`/models/content.onnx` yoksa heuristic çalışır: üst ve alt şerit siyahsa film, doygun ve hareketliyse oyun, değilse masaüstü. Ağırlık dosyası depoya konmaz.
+
+## Model varsa
+
+`onnxruntime-web` (npm `1.31.1`, MIT) önce WebGPU yürütme sağlayıcısını dener, olmazsa WASM. Girdi adı modelin ilk girdisidir. Şekil `float32[1,3,18,32]`, NCHW, 0..1. Çıktı üç skor; sıra oyun, film, masaüstü.
+
+microsoft/onnxruntime GitHub deposu Kasım 2026’dan beri 404 verdiği bildiriliyor. Paket yine de npm’de yayında ve lisansı MIT. Ağırlığın kendi lisansı ayrıca okunmalı; bu depo ağırlık taşımaz.
+
+Dönüştürme, elinizdeki küçük bir sınıflandırıcıyı ONNX’e aktarıp `public/models/content.onnx` yoluna koymaktır. Örnek araç: `python -m tf2onnx` veya PyTorch `torch.onnx.export`. Dosya yerinde değilse uygulama heuristic’te kalır.
+
+WebNN ve yerel NPU kapsam dışıdır. WebNN notu `docs/roadmap.md` içindedir.

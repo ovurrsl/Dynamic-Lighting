@@ -54,16 +54,37 @@ değişirse mantık yerinde kalıyor.
 
 ## Hızlı başlangıç
 
+Yerel:
+
 ```bash
 npm install
-npm test          # 435 test; ağ, veritabanı ya da build gerekmez
-npm run typecheck
-npm run dev       # http://localhost:3000
-npm run build
+cp .env.local.example .env.local
+npm run dev          # http://localhost:3000
 ```
 
-Uygulama ücretsizdir. İmza anahtarı, hesap ve veritabanı yoktur. `npm run dev`
-ek bir ortam değişkeni istemez. Profiller bu tarayıcıda durur.
+Node sunucusu:
+
+```bash
+npm install
+cp .env.example .env
+npm run build && npm start
+```
+
+Docker:
+
+```bash
+cp .env.example .env
+docker compose up --build
+```
+
+```bash
+npm test
+npm run typecheck
+```
+
+Uygulama ücretsizdir. İmza anahtarı ve veritabanı yoktur. Profiller bu tarayıcıda
+durur. Ayrıntı [`docs/deploy.md`](docs/deploy.md). Hostinger paneli:
+[`docs/deploy-hostinger.md`](docs/deploy-hostinger.md).
 
 ## Motor: tarayıcı eklentisi
 

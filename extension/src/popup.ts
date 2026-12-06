@@ -72,7 +72,9 @@ function describeObjectReply (reply: unknown): string {
     const r = reply as Record<string, unknown>
     if (typeof r.error === 'string' && r.error.length > 0) return `Hata: ${r.error}`
     if (r.cancelled === true) return 'Ekran seçilmedi.'
-    if (typeof r.state === 'string') return `Durum: ${r.state}`
+    if (typeof r.state === 'string') {
+      return r.state === 'running' ? 'Yakalama çalışıyor.' : `Durum: ${r.state}`
+    }
     if (typeof r.link === 'string') {
       return r.port !== undefined ? `Bağlı (${String(r.port)})` : `Bağlantı: ${r.link}`
     }

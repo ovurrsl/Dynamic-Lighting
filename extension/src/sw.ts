@@ -22,6 +22,7 @@ const EXTERNAL_ALLOWLIST = new Set<Message['type']>([
   'ambiflux/status',
   'ambiflux/config',
   'ambiflux/config-get',
+  'ambiflux/pick-start',
   'ambiflux/stop',
   'ambiflux/color'
 ])
@@ -68,8 +69,10 @@ async function closeOffscreen (): Promise<void> {
   await closing
 }
 
+const STATS_PERSIST_MS = 1000
 let lastState: (Message & { type: 'ambiflux/state' }) | null = null
 let lastStats: (Message & { type: 'ambiflux/stats' }) | null = null
+let lastStatsPersistedAt = 0
 
 async function persistState (stateMessage: Message & { type: 'ambiflux/state' }): Promise<void> {
   lastState = stateMessage
@@ -82,6 +85,11 @@ async function persistState (stateMessage: Message & { type: 'ambiflux/state' })
 
 async function persistStats (statsMessage: Message & { type: 'ambiflux/stats' }): Promise<void> {
   lastStats = statsMessage
+  const now = Date.now()
+  if (statsMessage.stats.state === 'running' && now - lastStatsPersistedAt < STATS_PERSIST_MS) {
+    return
+  }
+  lastStatsPersistedAt = now
   try {
     await chrome.storage.session.set({ [SESSION_STATS_KEY]: statsMessage })
   } catch {
@@ -92,6 +100,7 @@ async function persistStats (statsMessage: Message & { type: 'ambiflux/stats' })
 async function clearSessionSnapshot (): Promise<void> {
   lastState = { type: 'ambiflux/state', target: 'sw', state: 'idle' }
   lastStats = null
+  lastStatsPersistedAt = 0
   try {
     await chrome.storage.session.set({ [SESSION_STATE_KEY]: lastState })
     await chrome.storage.session.remove(SESSION_STATS_KEY)
@@ -221,14 +230,54 @@ async function startWithConfig (streamId: string, providedConfig?: EngineConfig)
   } satisfies Message)
 }
 
-async function findTargetTab (): Promise<chrome.tabs.Tab | undefined> {
-  const [lastFocused] = await chrome.tabs.query({ active: true, lastFocusedWindow: true })
-  if (lastFocused?.id !== undefined && lastFocused.url !== undefined) return lastFocused
-  const activeTabs = await chrome.tabs.query({ active: true })
-  const activeWithUrl = activeTabs.find((t) => t.id !== undefined && t.url !== undefined)
-  if (activeWithUrl !== undefined) return activeWithUrl
-  const allTabs = await chrome.tabs.query({})
-  return allTabs.find((t) => t.id !== undefined && t.url !== undefined)
+async function waitForTabReady (tabId: number, timeoutMs = 2000): Promise<chrome.tabs.Tab> {
+  const current = await chrome.tabs.get(tabId)
+  if (current.status === 'complete' && current.url !== undefined && current.url.length > 0) {
+    return current
+  }
+  return new Promise((resolve) => {
+    let done = false
+    const finish = (tab: chrome.tabs.Tab) => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      chrome.tabs.onUpdated.removeListener(onUpdated)
+      resolve(tab)
+    }
+    const onUpdated = (updatedId: number, info: { status?: string }, tab: chrome.tabs.Tab) => {
+      if (updatedId === tabId && info.status === 'complete') {
+        finish(tab)
+      }
+    }
+    const timer = setTimeout(() => {
+      void chrome.tabs.get(tabId).then(finish, () => finish(current))
+    }, timeoutMs)
+    chrome.tabs.onUpdated.addListener(onUpdated)
+  })
+}
+
+/**
+ * Finds or creates an extension-owned tab (`popup.html?tab=1`) so
+ * `chooseDesktopMedia` binds the returned `streamId` to the extension's
+ * origin (`chrome-extension://<id>`) rather than an external web page.
+ */
+async function ensureExtensionTab (): Promise<chrome.tabs.Tab> {
+  const url = chrome.runtime.getURL('popup.html?tab=1')
+  const existing = await chrome.tabs.query({ url })
+  const existingTab = existing.find((t) => t.id !== undefined)
+  if (existingTab?.id !== undefined) {
+    await chrome.tabs.update(existingTab.id, { active: true })
+    if (existingTab.windowId !== undefined) {
+      await chrome.windows.update(existingTab.windowId, { focused: true }).catch(() => {})
+    }
+    return waitForTabReady(existingTab.id)
+  }
+  const created = await chrome.tabs.create({ url, active: true })
+  if (created.windowId !== undefined) {
+    await chrome.windows.update(created.windowId, { focused: true }).catch(() => {})
+  }
+  if (created.id === undefined) return created
+  return waitForTabReady(created.id)
 }
 
 function chooseMedia (targetTab: chrome.tabs.Tab): Promise<string> {
@@ -254,11 +303,11 @@ async function pickAndStart (): Promise<unknown> {
   }
   picking = true
   try {
-    const targetTab = await findTargetTab()
-    if (targetTab === undefined) {
-      return { error: 'Ekran seçimi için etkin bir sekme bulunamadı.' }
+    const extTab = await ensureExtensionTab()
+    if (extTab.id === undefined) {
+      return { error: 'Ekran seçimi için uzantı sekmesi açılamadı.' }
     }
-    const streamId = await chooseMedia(targetTab)
+    const streamId = await chooseMedia(extTab)
     if (!streamId) {
       return { cancelled: true }
     }

@@ -12,7 +12,7 @@ import { createSmoother, type Smoother } from '#lib/engine/smooth'
 import { createArrivalMeter, createValueMeter } from '#lib/engine/stats'
 import { NO_BORDER, allocLedColors, fillLedColors, type Border, type LedColors } from '#lib/engine/types'
 import { isMessage, type EngineState, type EngineStats, type LinkMode, type Message, type SolidColorCommand } from '#lib/extension/messages'
-import { encodeLinear16 } from '#lib/light'
+import { encodeLinear16, linearToSrgb } from '#lib/light'
 
 /**
  * The engine host: the whole pipeline, in the one document Chrome never
@@ -32,7 +32,7 @@ const GRID_H = 72
 const OUTPUT_HZ = 120
 /** Output timer period. Chrome clamps nested timers to 4 ms; the smoother's cadence does the real pacing. */
 const TICK_MS = 4
-const REPORT_MS = 1000
+const REPORT_MS = 150
 /** Never 1200: the Arduino-class "1200 baud touch" resets some boards into the bootloader. */
 const BAUD_RATE = 921600
 const RECONNECT_MS = 3000
@@ -94,6 +94,7 @@ interface Stages {
   solidColors: LedColors
   offColors: LedColors
   target: LedColors
+  previewBytes: Uint8Array
   /** One wire buffer; the payload is encoded into it in place. */
   wire: Uint8Array
   wirePayload: Uint8Array
@@ -164,6 +165,7 @@ function build (config: EngineConfig): Stages {
     solidColors: allocLedColors(leds),
     offColors: allocLedColors(leds),
     target: allocLedColors(leds),
+    previewBytes: new Uint8Array(leds * 3),
     wire,
     wirePayload: wire.subarray(HEADER_SIZE, HEADER_SIZE + leds * 6)
   }
@@ -171,6 +173,7 @@ function build (config: EngineConfig): Stages {
 
 let stages = build(DEFAULT_ENGINE_CONFIG)
 let configApplied = false
+let captureBrightness = 1
 let activeSolidLinear: [number, number, number] | null = null
 let captureSeq = 0
 let solidSeq = 0
@@ -395,6 +398,8 @@ async function start (streamId: string, config?: EngineConfig): Promise<void> {
     if (gen !== captureGeneration) return
   }
 
+  muxer.clear(SOLID_PRIORITY)
+  muxer.clear(OFF_PRIORITY)
   muxer.clearAll()
   activeSolidLinear = null
   appliedKey = null
@@ -442,6 +447,10 @@ async function start (streamId: string, config?: EngineConfig): Promise<void> {
     }, { once: true })
 
     resetCounters()
+    muxer.clear(SOLID_PRIORITY)
+    muxer.clear(OFF_PRIORITY)
+    activeSolidLinear = null
+    appliedKey = null
     state = 'running'
     tickTimer = setInterval(tick, TICK_MS)
     reportTimer = setInterval(report, REPORT_MS)
@@ -468,6 +477,7 @@ function resetCounters (): void {
   detector.reset()
   stages.smoother.reset()
   stages.dither?.reset()
+  stages.previewBytes.fill(0)
   appliedKey = null
 }
 
@@ -557,6 +567,26 @@ async function processFrame (frame: VideoFrame, arrivedAt: number, gen: number):
 // Output side.
 // ---------------------------------------------------------------------------
 
+const HEX_BYTE = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, '0'))
+
+function encodePreviewHex (bytes: Uint8Array): string {
+  let hex = ''
+  for (let i = 0; i < bytes.length; i++) {
+    hex += HEX_BYTE[bytes[i] ?? 0]!
+  }
+  return hex
+}
+
+function updatePreviewBytes (out: Float32Array, previewBytes: Uint8Array): void {
+  const len = Math.min(out.length, previewBytes.length)
+  for (let i = 0; i < len; i++) {
+    const v = out[i] ?? 0
+    const clamped = v < 0 ? 0 : v > 1 ? 1 : v
+    const byte = Math.round(linearToSrgb(clamped) * 255)
+    previewBytes[i] = byte < 0 ? 0 : byte > 255 ? 255 : byte
+  }
+}
+
 function encodeUint16Be (codes: Uint16Array, out: Uint8Array): void {
   for (let i = 0; i < codes.length; i++) {
     const v = codes[i] ?? 0
@@ -581,18 +611,23 @@ function syncWinnerToSmoother (s: Stages, winner: Winner | null, now: number): v
 
   if (winner === null) {
     s.target.fill(0)
-  } else if (winner.input.kind === 'colors') {
-    const src = winner.input.colors
-    if (src.length === s.target.length) {
-      s.target.set(src)
-    } else {
-      s.target.fill(0)
-      s.target.set(src.subarray(0, Math.min(src.length, s.target.length)))
-    }
-    s.adjustment.setBacklightEnabled(winner.component === 'capture')
-    s.adjustment.apply(s.target)
   } else {
-    s.sampler.sample(winner.input.grid, s.target, s.sampleMode)
+    if (winner.input.kind === 'colors') {
+      const src = winner.input.colors
+      if (src.length === s.target.length) {
+        s.target.set(src)
+      } else {
+        s.target.fill(0)
+        s.target.set(src.subarray(0, Math.min(src.length, s.target.length)))
+      }
+    } else {
+      s.sampler.sample(winner.input.grid, s.target, s.sampleMode)
+    }
+    if (winner.component === 'capture' && captureBrightness < 1) {
+      for (let i = 0; i < s.target.length; i++) {
+        s.target[i] = (s.target[i] ?? 0) * captureBrightness
+      }
+    }
     s.adjustment.setBacklightEnabled(winner.component === 'capture')
     s.adjustment.apply(s.target)
   }
@@ -611,6 +646,7 @@ function tick (): void {
   const out = s.smoother.tick(now)
   if (out === null) return
   outputs.mark(now)
+  updatePreviewBytes(out, s.previewBytes)
   // The channel order is the last thing before the bytes: everything above it,
   // the corner calibration included, works in real colours.
   s.order.apply(out)
@@ -629,16 +665,24 @@ function hasActiveCapture (): boolean {
 }
 
 async function handleColorCommand (command: SolidColorCommand): Promise<Message> {
-  if (command.mode === 'solid') {
-    if (command.linear === undefined) {
-      return {
-        type: 'ambiflux/color-reply',
-        ok: false,
-        mode: 'solid',
-        error: 'missing linear color'
-      }
+  if (command.mode === 'solid' && command.linear === undefined) {
+    return {
+      type: 'ambiflux/color-reply',
+      ok: false,
+      mode: 'solid',
+      error: 'missing linear color'
     }
-    const [r, g, b] = command.linear
+  }
+
+  if (command.brightness !== undefined) {
+    captureBrightness = Math.max(0, Math.min(1, command.brightness / 100))
+    if (hasActiveCapture()) {
+      appliedKey = null
+    }
+  }
+
+  if (command.mode === 'solid') {
+    const [r, g, b] = command.linear!
     const s = stages
     activeSolidLinear = [r, g, b]
     fillLedColors(s.solidColors, r, g, b)
@@ -724,11 +768,14 @@ async function stop (options: { preserveError?: boolean } = {}): Promise<void> {
   const preserveError = options.preserveError === true
   const gen = ++captureGeneration
   clearCaptureResources()
+  muxer.clear(SOLID_PRIORITY)
+  muxer.clear(OFF_PRIORITY)
   muxer.clearAll()
   activeSolidLinear = null
   appliedKey = null
   stages.smoother.reset()
   stages.dither?.reset()
+  stages.previewBytes.fill(0)
   if (preserveError) {
     state = 'error'
   } else {
@@ -769,6 +816,7 @@ function report (): void {
     ...(settings !== undefined && settings.width !== undefined && settings.height !== undefined
       ? { source: { width: settings.width, height: settings.height, ...(settings.frameRate !== undefined ? { frameRate: settings.frameRate } : {}) } }
       : {}),
+    ...(state === 'running' ? { preview: encodePreviewHex(stages.previewBytes) } : {}),
     ...(lastError !== undefined ? { error: lastError } : {})
   }
   void chrome.runtime.sendMessage({ type: 'ambiflux/stats', target: 'sw', stats } satisfies Message).catch(() => { /* worker asleep */ })

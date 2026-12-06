@@ -72,11 +72,12 @@ test('isMessage accepts every valid targeted and reply message variant', () => {
     { type: 'ambiflux/config-get', target: 'sw' },
     { type: 'ambiflux/config-reply', config: DEFAULT_ENGINE_CONFIG },
     { type: 'ambiflux/config-reply', config: null, error: 'bad config' },
-    { type: 'ambiflux/stats', target: 'sw', stats: makeStats() },
+    { type: 'ambiflux/stats', target: 'sw', stats: makeStats({ preview: 'ff000000ff00' }) },
     { type: 'ambiflux/state', target: 'sw', state: 'error' },
     { type: 'ambiflux/color', target: 'sw', command: { mode: 'capture' } },
-    { type: 'ambiflux/color', target: 'offscreen', command: { mode: 'off' } },
-    { type: 'ambiflux/color', target: 'sw', command: { mode: 'solid', linear: [0, 0.5, 1] } },
+    { type: 'ambiflux/color', target: 'sw', command: { mode: 'capture', brightness: 75 } },
+    { type: 'ambiflux/color', target: 'offscreen', command: { mode: 'off', brightness: 0 } },
+    { type: 'ambiflux/color', target: 'sw', command: { mode: 'solid', linear: [0, 0.5, 1], brightness: 100 } },
     { type: 'ambiflux/color-reply', ok: true, mode: 'solid' },
     { type: 'ambiflux/color-reply', ok: true, mode: 'capture' },
     { type: 'ambiflux/color-reply', ok: false, mode: 'off', error: 'port closed' }
@@ -187,6 +188,10 @@ test('isMessage and isEngineStats reject malformed or non-finite stats payloads'
     { ...base, border: { unknown: false, topBottom: -1, leftRight: 0 } },
     { ...base, source: { width: -10, height: 1080 } },
     { ...base, source: { width: 1920, height: 1080, frameRate: Number.NaN } },
+    { ...base, preview: 123 },
+    { ...base, preview: 'ff00' },
+    { ...base, preview: 'zzzzzz' },
+    { ...base, preview: '000000'.repeat(4001) },
     { ...base, error: 404 }
   ]
 
@@ -217,7 +222,11 @@ test('isMessage validates ambiflux/color and ambiflux/color-reply strictly', () 
     { type: 'ambiflux/color', target: 'sw', command: { mode: 'solid', linear: [-0.01, 0, 0] } },
     { type: 'ambiflux/color', target: 'sw', command: { mode: 'solid', linear: [0, 1.01, 0] } },
     { type: 'ambiflux/color', target: 'sw', command: { mode: 'capture', linear: [0, 0, 0] } },
-    { type: 'ambiflux/color', target: 'sw', command: { mode: 'off', linear: null } }
+    { type: 'ambiflux/color', target: 'sw', command: { mode: 'off', linear: null } },
+    { type: 'ambiflux/color', target: 'sw', command: { mode: 'capture', brightness: -1 } },
+    { type: 'ambiflux/color', target: 'sw', command: { mode: 'capture', brightness: 101 } },
+    { type: 'ambiflux/color', target: 'sw', command: { mode: 'capture', brightness: Number.NaN } },
+    { type: 'ambiflux/color', target: 'sw', command: { mode: 'capture', brightness: '50' } }
   ]
 
   for (const value of invalidColor) {

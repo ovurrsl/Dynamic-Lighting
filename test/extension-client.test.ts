@@ -8,6 +8,7 @@ import {
   probeExtension,
   saveConfig,
   sendColorCommand,
+  startExtensionCapture,
   stopEngine
 } from '#lib/extension-client'
 
@@ -205,4 +206,52 @@ test('sendColorCommand handles valid replies, error replies, malformed replies, 
     await sendColorCommand({ mode: 'solid', linear: [1, 0, 0] }),
     { ok: false, mode: 'solid', error: 'Could not establish connection.' }
   )
+})
+
+test('startExtensionCapture handles running, cancelled, error, malformed, missing runtime, and 60s timeout', async (t) => {
+  let restore = installChrome(undefined)
+  t.after(() => { restore() })
+
+  assert.deepEqual(await startExtensionCapture(), { ok: false, error: 'no-runtime' })
+  restore()
+
+  const sent: unknown[] = []
+  const runtime: MockRuntime = {
+    sendMessage: (_id, msg, cb) => {
+      sent.push(msg)
+      cb({ state: 'running' })
+    }
+  }
+  restore = installChrome(runtime)
+
+  assert.deepEqual(await startExtensionCapture(), { ok: true })
+  assert.deepEqual(sent[0], { type: 'ambiflux/pick-start', target: 'sw' })
+
+  runtime.sendMessage = (_id, _msg, cb) => { cb({ cancelled: true }) }
+  assert.deepEqual(await startExtensionCapture(), { ok: false, cancelled: true })
+
+  runtime.sendMessage = (_id, _msg, cb) => { cb({ state: 'error', error: 'izin reddedildi' }) }
+  assert.deepEqual(await startExtensionCapture(), { ok: false, error: 'izin reddedildi' })
+
+  runtime.sendMessage = (_id, _msg, cb) => { cb({ state: 'idle' }) }
+  assert.deepEqual(await startExtensionCapture(), { ok: false, error: 'yakalama başlatılamadı (durum: idle)' })
+
+  runtime.sendMessage = (_id, _msg, cb) => { cb('unexpected') }
+  assert.deepEqual(await startExtensionCapture(), { ok: false, error: 'eklenti beklenmeyen bir yanıt verdi' })
+
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  runtime.sendMessage = () => {
+    // Picker remains open indefinitely
+  }
+  const pickPromise = startExtensionCapture()
+  t.mock.timers.tick(59_999)
+  let settled = false
+  void pickPromise.then(() => { settled = true })
+  await Promise.resolve()
+  assert.equal(settled, false)
+
+  t.mock.timers.tick(1)
+  const timedOut = await pickPromise
+  assert.equal(timedOut.ok, false)
+  assert.match(timedOut.error ?? '', /zaman aşımı/)
 })

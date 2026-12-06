@@ -24,6 +24,8 @@ export interface SolidColorCommand {
   mode: ColorControlMode
   /** Linear RGB [0, 1] per channel; required when `mode === 'solid'`, omitted otherwise. */
   linear?: [number, number, number]
+  /** Optional overall brightness percentage (0..100). */
+  brightness?: number
 }
 
 export type Message =
@@ -120,6 +122,8 @@ export interface EngineStats {
   border: { unknown: boolean; topBottom: number; leftRight: number }
   /** Capture source size as the track reports it. */
   source?: { width: number; height: number; frameRate?: number }
+  /** Live per-LED sRGB preview as lowercase hex `rrggbb` per LED (length `leds * 6`). */
+  preview?: string
   error?: string
 }
 
@@ -154,6 +158,9 @@ function isLinearRgbTuple (value: unknown): value is [number, number, number] {
 function isSolidColorCommand (value: unknown): value is SolidColorCommand {
   if (!isPlainObject(value)) return false
   if (!isColorControlMode(value.mode)) return false
+  if (value.brightness !== undefined && (!isFiniteNumber(value.brightness) || value.brightness < 0 || value.brightness > 100)) {
+    return false
+  }
   if (value.mode === 'solid') return isLinearRgbTuple(value.linear)
   return value.linear === undefined
 }
@@ -218,6 +225,15 @@ export function isEngineStats (value: unknown): value is EngineStats {
     if (!isPlainObject(value.source)) return false
     if (!isNonNegativeNumber(value.source.width) || !isNonNegativeNumber(value.source.height)) return false
     if (value.source.frameRate !== undefined && !isNonNegativeNumber(value.source.frameRate)) return false
+  }
+
+  if (value.preview !== undefined) {
+    if (typeof value.preview !== 'string' ||
+        value.preview.length > 24000 ||
+        value.preview.length % 6 !== 0 ||
+        !/^[0-9a-f]*$/i.test(value.preview)) {
+      return false
+    }
   }
 
   if (value.error !== undefined && typeof value.error !== 'string') return false

@@ -48,9 +48,10 @@ function runtime (): ExternalRuntime | null {
 }
 
 const EXTENSION_TIMEOUT_MS = 3000
+const PICK_TIMEOUT_MS = 60_000
 
 /** Sends one message and resolves with the reply, or rejects with the runtime's error or timeout. */
-function send (message: Message): Promise<unknown> {
+function send (message: Message, timeoutMs = EXTENSION_TIMEOUT_MS): Promise<unknown> {
   const rt = runtime()
   if (rt === null) return Promise.reject(new Error('no-runtime'))
   return new Promise((resolve, reject) => {
@@ -59,7 +60,7 @@ function send (message: Message): Promise<unknown> {
       if (settled) return
       settled = true
       reject(new Error('eklenti yanıt vermedi (zaman aşımı)'))
-    }, EXTENSION_TIMEOUT_MS)
+    }, timeoutMs)
 
     const settle = (fn: () => void) => {
       if (settled) return
@@ -193,4 +194,38 @@ export async function sendColorCommand (
   return reply.error !== undefined
     ? { ok: reply.ok, mode: reply.mode, error: reply.error }
     : { ok: reply.ok, mode: reply.mode }
+}
+
+/**
+ * Asks the extension service worker to open the OS desktop capture picker
+ * and start the offscreen engine. Uses a 60 s timeout so the user has time to
+ * pick a screen/window/tab. Never throws.
+ */
+export async function startExtensionCapture (): Promise<{ ok: boolean; cancelled?: boolean; error?: string }> {
+  let reply: unknown
+  try {
+    reply = await send({ type: 'ambiflux/pick-start', target: 'sw' }, PICK_TIMEOUT_MS)
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : String(error)
+    }
+  }
+  if (typeof reply !== 'object' || reply === null) {
+    return { ok: false, error: 'eklenti beklenmeyen bir yanıt verdi' }
+  }
+  const r = reply as { cancelled?: unknown; state?: unknown; error?: unknown }
+  if (r.cancelled === true) {
+    return { ok: false, cancelled: true }
+  }
+  if (typeof r.error === 'string' && r.error.length > 0) {
+    return { ok: false, error: r.error }
+  }
+  if (r.state === 'running') {
+    return { ok: true }
+  }
+  if (typeof r.state === 'string') {
+    return { ok: false, error: `yakalama başlatılamadı (durum: ${r.state})` }
+  }
+  return { ok: false, error: 'eklenti beklenmeyen bir yanıt verdi' }
 }

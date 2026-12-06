@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Alert, Button, Card, Surface } from '@heroui/react'
 
-import { fetchStatus, probeExtension, stopEngine, type ExtensionProbe } from '#lib/extension-client'
+import { fetchStatus, probeExtension, startExtensionCapture, stopEngine, type ExtensionProbe } from '#lib/extension-client'
 import type { EngineState, EngineStats } from '#lib/extension/messages'
 import type { DirectSerialSnapshot } from '#lib/web-serial'
 
@@ -20,7 +20,8 @@ const LINK_LABEL = {
   port: 'seri port'
 } as const
 
-const POLL_INTERVAL_MS = 1000
+const POLL_IDLE_MS = 1000
+const POLL_RUNNING_MS = 150
 const MAX_MISSED_POLLS = 3
 
 const fmt = (n: number, digits = 1): string => (Number.isFinite(n) ? n.toFixed(digits) : '–')
@@ -42,22 +43,32 @@ export function DeviceCard ({
   onStatusChange,
   directSerial,
   onConnectSerial,
-  onDisconnectSerial
+  onDisconnectSerial,
+  browserCaptureRunning = false,
+  browserCaptureSupported = false,
+  onToggleBrowserCapture,
+  onExtensionCaptureStarted
 }: {
   onStatusChange?: (status: DeviceStatusSnapshot) => void
   directSerial?: DirectSerialSnapshot
   onConnectSerial?: (requestNew?: boolean) => void
   onDisconnectSerial?: () => void
+  browserCaptureRunning?: boolean
+  browserCaptureSupported?: boolean
+  onToggleBrowserCapture?: () => void
+  onExtensionCaptureStarted?: () => void
 } = {}) {
   const [probe, setProbe] = useState<ExtensionProbe | null>(null)
   const [stats, setStats] = useState<EngineStats | null>(null)
   const [state, setState] = useState<EngineState>('idle')
   const [version, setVersion] = useState<string>('')
+  const [isStartingExt, setIsStartingExt] = useState(false)
   const [isStopping, setIsStopping] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const mountedRef = useRef(true)
   const statusCallbackRef = useRef(onStatusChange)
   statusCallbackRef.current = onStatusChange
+  const pollTickRef = useRef<(() => Promise<void>) | null>(null)
 
   useEffect(() => {
     statusCallbackRef.current?.({ probe, state, stats, version })
@@ -97,10 +108,11 @@ export function DeviceCard ({
       }
     }
 
-    const scheduleNext = () => {
+    const scheduleNext = (nextState: EngineState) => {
       clearTimer()
       if (cancelled || document.hidden) return
-      timer = setTimeout(() => { void tick() }, POLL_INTERVAL_MS)
+      const delay = nextState === 'running' ? POLL_RUNNING_MS : POLL_IDLE_MS
+      timer = setTimeout(() => { void tick() }, delay)
     }
 
     const tick = async (): Promise<void> => {
@@ -116,7 +128,7 @@ export function DeviceCard ({
           setProbe({ available: false, reason: 'not-installed', detail: 'eklenti yanıt vermiyor' })
           return
         }
-        scheduleNext()
+        scheduleNext('idle')
         return
       }
 
@@ -125,8 +137,10 @@ export function DeviceCard ({
       setState(status.state)
       setVersion(status.version)
       if (status.state !== 'running') setActionError(null)
-      scheduleNext()
+      scheduleNext(status.state)
     }
+
+    pollTickRef.current = tick
 
     const handleVisibilityChange = () => {
       if (document.hidden) {
@@ -142,10 +156,27 @@ export function DeviceCard ({
 
     return () => {
       cancelled = true
+      pollTickRef.current = null
       clearTimer()
       document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
   }, [probe])
+
+  const handleStartExtension = useCallback(async () => {
+    setActionError(null)
+    setIsStartingExt(true)
+    const result = await startExtensionCapture()
+    if (!mountedRef.current) return
+    setIsStartingExt(false)
+    if (result.ok) {
+      onExtensionCaptureStarted?.()
+      void pollTickRef.current?.()
+      return
+    }
+    if (!result.cancelled) {
+      setActionError(result.error ?? 'Eklenti ekran yakalamayı başlatamadı.')
+    }
+  }, [onExtensionCaptureStarted])
 
   const handleStop = useCallback(async () => {
     setActionError(null)
@@ -202,6 +233,16 @@ export function DeviceCard ({
                 {STATE_LABEL[state]}
               </span>
               <span className="text-xs text-muted">eklenti v{displayVersion}</span>
+              {state !== 'running' && (
+                <Button
+                  isPending={isStartingExt}
+                  size="sm"
+                  variant="primary"
+                  onPress={() => { void handleStartExtension() }}
+                >
+                  Eklentiyle Yakala
+                </Button>
+              )}
               {state === 'running' && (
                 <Button
                   isPending={isStopping}
@@ -213,6 +254,19 @@ export function DeviceCard ({
                 </Button>
               )}
             </div>
+
+            {stats?.link.mode === 'port' && directSerial?.connected === true && (
+              <Alert role="alert" status="warning">
+                <Alert.Indicator />
+                <Alert.Content>
+                  <Alert.Title>COM port çakışması</Alert.Title>
+                  <Alert.Description>
+                    Hem eklenti ({stats.link.port ?? 'seri port'}) hem de Doğrudan USB ({directSerial.portLabel ?? 'seri port'})
+                    aynı anda seri port kullanıyor. İkisi aynı portu paylaşamaz; birini kapatın.
+                  </Alert.Description>
+                </Alert.Content>
+              </Alert>
+            )}
 
             {actionError !== null && (
               <Alert role="alert" status="danger">
@@ -258,9 +312,9 @@ export function DeviceCard ({
             )}
 
             <p className="text-xs text-muted">
-              Yakalamayı başlatmak için araç çubuğundaki eklenti simgesine tıklayın: ekran seçimi
-              tarayıcı gereği eklentinin kendi penceresinden yapılır ve Chrome oturumu boyunca geçerlidir.
-              Seri port aynı yerden eşleştirilir; port yoksa motor cihazsız modda çalışır ve kareleri sayar.
+              &quot;Eklentiyle Yakala&quot; ile doğrudan bu sayfadan veya araç çubuğundaki eklenti simgesinden
+              ekran paylaşımı başlatabilirsiniz; seçim Chrome oturumu boyunca geçerlidir.
+              Seri port eklenti penceresinden eşleştirilir; port yoksa motor cihazsız modda çalışır.
               DRM korumalı içerik (Netflix, Prime, Disney+) yakalamada siyah gelir; bu bir tarayıcı sınırıdır.
             </p>
           </>
@@ -275,27 +329,39 @@ export function DeviceCard ({
                   Eklenti yüklü olmasa da Arduino Nano R4 veya ESP32 kartını doğrudan bu sayfadan bağlayıp renk gönderebilirsiniz.
                 </p>
               </div>
-              {directSerial.connected
-                ? (
+              <div className="flex flex-wrap items-center gap-2">
+                {onToggleBrowserCapture !== undefined && (
                   <Button
+                    isDisabled={!browserCaptureRunning && !browserCaptureSupported}
                     size="sm"
-                    variant="secondary"
-                    onPress={() => onDisconnectSerial?.()}
+                    variant={browserCaptureRunning ? 'danger-soft' : 'secondary'}
+                    onPress={onToggleBrowserCapture}
                   >
-                    Bağlantıyı kes
+                    {browserCaptureRunning ? 'Yakalamayı Durdur' : 'Ekrandan Yakala (Tarayıcı)'}
                   </Button>
-                  )
-                : (
-                  <Button
-                    isDisabled={!directSerial.supported}
-                    isPending={directSerial.connecting}
-                    size="sm"
-                    variant="primary"
-                    onPress={() => onConnectSerial?.(true)}
-                  >
-                    Arduino Bağla (USB)
-                  </Button>
-                  )}
+                )}
+                {directSerial.connected
+                  ? (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onPress={() => onDisconnectSerial?.()}
+                    >
+                      Bağlantıyı kes
+                    </Button>
+                    )
+                  : (
+                    <Button
+                      isDisabled={!directSerial.supported}
+                      isPending={directSerial.connecting}
+                      size="sm"
+                      variant="primary"
+                      onPress={() => onConnectSerial?.(true)}
+                    >
+                      Arduino Bağla (USB)
+                    </Button>
+                    )}
+              </div>
             </div>
 
             {!directSerial.supported && (

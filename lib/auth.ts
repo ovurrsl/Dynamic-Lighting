@@ -15,7 +15,7 @@ import { getContext } from '#lib/server'
  */
 export function enforceRateLimit (request: Request, route: string): Response | null {
   const { config } = getContext()
-  const result = checkRateLimit(`${route}:${clientIp(request)}`, config.rateLimit)
+  const result = checkRateLimit(`${route}:${clientIp(request, config.clientIp)}`, config.rateLimit)
   if (result.allowed) return null
 
   return apiError(

@@ -13,33 +13,31 @@ import { MAX_ENTRIES, checkRateLimit, resetRateLimits } from '#lib/ratelimit'
 import { resetContext } from '#lib/server'
 import { getRequest, harness } from '#test/harness'
 
-test('clientIp ignores spoofed x-forwarded-for and prefers trusted proxy headers', () => {
-  const spoofedOnly = new Request('http://localhost/x', {
-    headers: { 'x-forwarded-for': '1.2.3.4, 5.6.7.8' }
+test('clientIp takes the trusted hop from the configured header and ignores other headers', () => {
+  const forwarded = { header: 'x-forwarded-for', hops: 1 }
+  const spoofed = new Request('http://localhost/x', {
+    headers: { 'x-forwarded-for': '1.2.3.4, 203.0.113.9' }
   })
-  assert.equal(clientIp(spoofedOnly), 'unknown')
+  assert.equal(clientIp(spoofed, forwarded), '203.0.113.9')
 
-  const vercel = new Request('http://localhost/x', {
+  const twoHops = new Request('http://localhost/x', {
+    headers: { 'x-forwarded-for': '1.2.3.4, 203.0.113.9, 198.51.100.2' }
+  })
+  assert.equal(clientIp(twoHops, { header: 'x-forwarded-for', hops: 2 }), '203.0.113.9')
+  assert.equal(clientIp(twoHops, { header: 'x-forwarded-for', hops: 1 }), '198.51.100.2')
+  assert.equal(clientIp(twoHops, { header: 'x-forwarded-for', hops: 4 }), 'unknown')
+
+  const otherNames = new Request('http://localhost/x', {
     headers: {
       'x-forwarded-for': '1.2.3.4',
       'x-real-ip': '198.51.100.2',
       'x-vercel-forwarded-for': '203.0.113.9'
     }
   })
-  assert.equal(clientIp(vercel), '203.0.113.9')
-
-  const realIp = new Request('http://localhost/x', {
-    headers: {
-      'x-forwarded-for': '1.2.3.4',
-      'x-real-ip': '198.51.100.2'
-    }
-  })
-  assert.equal(clientIp(realIp), '198.51.100.2')
-
-  const blankRealIp = new Request('http://localhost/x', {
-    headers: { 'x-real-ip': '   ' }
-  })
-  assert.equal(clientIp(blankRealIp), 'unknown')
+  assert.equal(clientIp(otherNames, forwarded), '1.2.3.4')
+  assert.equal(clientIp(otherNames, { header: 'x-real-ip', hops: 1 }), '198.51.100.2')
+  assert.equal(clientIp(otherNames, { header: '', hops: 1 }), 'unknown')
+  assert.equal(clientIp(otherNames, { header: 'cf-connecting-ip', hops: 1 }), 'unknown')
 })
 
 test('ratelimit enforces window expiry and hard MAX_ENTRIES FIFO eviction', () => {
@@ -94,8 +92,15 @@ test('loadConfig rejects public secret names and non-positive rate limits', () =
   assert.equal(config.rateLimit.max, 10)
   assert.equal(config.rateLimit.windowMs, 1000)
   assert.equal(config.logLevel, 'warn')
+  assert.deepEqual(config.clientIp, { header: 'x-forwarded-for', hops: 1 })
   assert.equal('licence' in config, false)
   assert.equal('storage' in config, false)
+
+  const custom = loadConfig({ CLIENT_IP_HEADER: 'X-Real-IP', CLIENT_IP_HOPS: '2' })
+  assert.deepEqual(custom.clientIp, { header: 'x-real-ip', hops: 2 })
+  assert.throws(() => loadConfig({ CLIENT_IP_HOPS: '0' }), /CLIENT_IP_HOPS must be a positive integer/)
+  const disabled = loadConfig({ CLIENT_IP_HEADER: '' })
+  assert.equal(disabled.clientIp.header, '')
 })
 
 test('next.config.ts sets poweredByHeader false, security headers, and no-store on health probes', async () => {

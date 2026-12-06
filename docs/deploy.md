@@ -82,8 +82,10 @@ Bilinmesi gereken üç Hostinger davranışı:
    noktalar istek/yanıt. `NODE_ENV=production` ile `STORAGE=memory` birlikte
    verilirse uygulama açılmayı **reddediyor** — kasıtlı koruma, çünkü süreç
    durduğunda tüm aktivasyonlar ve profiller silinirdi.
-2. **TLS önde sonlanıyor.** İstemci adresi yalnız `x-forwarded-for` ile geliyor;
-   `lib/http.ts` bunu okuyor. Olmadan hız sınırlayıcı herkesi tek istemci sanar.
+2. **TLS önde sonlanıyor.** İstemci adresi `CLIENT_IP_HEADER` ile seçilir
+   (varsayılan `x-forwarded-for`) ve `CLIENT_IP_HOPS` sağdan sayılır. Kod belirli
+   bir barındırıcının başlığını tanımaz. Başlık boşsa hız sınırı herkesi
+   `unknown` kovasında birleştirir.
 3. **Ücretsiz SSL var ve gerekli.** Tarayıcı tarafındaki Web Serial ve
    `getDisplayMedia` **secure context** şart koşuyor.
 

@@ -121,20 +121,34 @@ export async function readJsonBody (
   }
 }
 
+export interface ClientIpOptions {
+  /** Header the trusted proxy writes. Empty means do not trust any forwarded address. */
+  header: string
+  /**
+   * How many proxies on the right of the list are trusted. 1 takes the
+   * rightmost entry, which a single proxy appended and the client cannot set.
+   * The leftmost entry is the one a client can spoof.
+   */
+  hops: number
+}
+
 /**
- * The client address.
+ * The client address from a configured proxy header.
  *
- * TLS terminates in front of the app on both hosts, so the socket address is a
- * proxy and only a trusted proxy header carries the real client. We ignore
- * client-spoofable x-forwarded-for leftmost entries and prefer platform-set
- * headers (`x-vercel-forwarded-for`, `x-real-ip`).
+ * The socket peer is the proxy, so the only client address is one the proxy
+ * wrote. Which header that is, and how many hops to count from the right, come
+ * from the environment (`CLIENT_IP_HEADER`, `CLIENT_IP_HOPS`). No platform
+ * header is special-cased.
  */
-export function clientIp (request: Request): string {
-  const vercelIp = request.headers.get('x-vercel-forwarded-for')?.split(',')[0]?.trim()
-  if (vercelIp) return vercelIp
-  const realIp = request.headers.get('x-real-ip')?.trim()
-  if (realIp) return realIp
-  return 'unknown'
+export function clientIp (request: Request, options: ClientIpOptions): string {
+  const header = options.header.trim().toLowerCase()
+  if (header === '' || !Number.isInteger(options.hops) || options.hops < 1) return 'unknown'
+  const raw = request.headers.get(header)
+  if (raw === null) return 'unknown'
+  const parts = raw.split(',').map((part) => part.trim()).filter((part) => part.length > 0)
+  const index = parts.length - options.hops
+  if (index < 0 || index >= parts.length) return 'unknown'
+  return parts[index] ?? 'unknown'
 }
 
 /**

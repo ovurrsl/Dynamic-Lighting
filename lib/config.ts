@@ -4,6 +4,13 @@ export interface AppConfig {
   logLevel: string
   corsOrigins: string[]
   rateLimit: { max: number, windowMs: number }
+  /**
+   * Which request header holds the client address, and how many trusted proxy
+   * hops sit to the right of it. The header name is whatever the operator's
+   * proxy writes. An empty header means the app does not trust a forwarded
+   * address. `hops` counts from the right: 1 is the nearest proxy's entry.
+   */
+  clientIp: { header: string, hops: number }
 }
 
 function int (value: string | undefined, fallback: number): number {
@@ -50,6 +57,10 @@ export function loadConfig (env: EnvLike = process.env): AppConfig {
       rateLimit: {
         max: int(env.RATE_LIMIT_MAX, 60),
         windowMs: int(env.RATE_LIMIT_WINDOW_MS, 60_000)
+      },
+      clientIp: {
+        header: (env.CLIENT_IP_HEADER === undefined ? 'x-forwarded-for' : env.CLIENT_IP_HEADER).trim().toLowerCase(),
+        hops: int(env.CLIENT_IP_HOPS, 1)
       }
     }
   } catch (error) {
@@ -61,6 +72,9 @@ export function loadConfig (env: EnvLike = process.env): AppConfig {
   }
   if (config && config.rateLimit.windowMs <= 0) {
     errors.push('RATE_LIMIT_WINDOW_MS must be positive')
+  }
+  if (config && config.clientIp.header !== '' && config.clientIp.hops < 1) {
+    errors.push('CLIENT_IP_HOPS must be a positive integer')
   }
 
   if (errors.length > 0 || !config) {

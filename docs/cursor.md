@@ -1,6 +1,8 @@
 # Cursor
 
-Bu depoda Claude Code `.mcp.json`, `.claude/skills` ve `.agents/skills` ile çalışıyor. Cursor aynı sunucuları ve aynı iş akışlarını okur. Ajan penceresinin okuduğu dosyalar aşağıda. Cursor'un yok saydığı bir dosya eklenmedi.
+Adım adım kurulum: [`docs/cursor-setup.md`](cursor-setup.md).
+
+Bu depoda Claude Code `.mcp.json`, `.claude/skills` ve `.agents/skills` ile çalışıyor. Cursor aynı sunucuları ve aynı iş akışlarını okur. Ajan penceresinin okuduğu dosyalar aşağıda. Cursor'un yok saydığı bir dosya eklenmedi. `.cursor/mcp.json` içindeki Vercel kaydı geliştirici aracıdır; uygulama dağıtımı değildir.
 
 ## Ne yüklenir
 

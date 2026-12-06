@@ -11,6 +11,7 @@ export default tseslint.config(
       '.heroui-docs/**',
       '.claude/**',
       '.agents/**',
+      '.cursor/**',
       'extension/src/webcodecs.d.ts'
     ]
   },

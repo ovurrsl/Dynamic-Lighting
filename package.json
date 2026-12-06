@@ -5,7 +5,7 @@
   "description": "Screen-following ambilight: hosted control plane, browser capture engine and ESP32-S3 firmware",
   "license": "Apache-2.0",
   "engines": {
-    "node": ">=22.6"
+    "node": "22.x"
   },
   "scripts": {
     "dev": "next dev",

@@ -27,6 +27,11 @@ export type ColorOrder = 'rgb' | 'rbg' | 'grb' | 'gbr' | 'brg' | 'bgr'
 
 export const COLOR_ORDERS: readonly ColorOrder[] = Object.freeze(['rgb', 'rbg', 'grb', 'gbr', 'brg', 'bgr'])
 
+/**
+ * Logical RGB. The ESP32 sketch sends these channels through `NEO_GRB`, which
+ * is the WS2812B wire order. The default stays `rgb` so the firmware flag is
+ * the only swap; a `grb` default here would swap red and green a second time.
+ */
 export const DEFAULT_COLOR_ORDER: ColorOrder = 'rgb'
 
 /**

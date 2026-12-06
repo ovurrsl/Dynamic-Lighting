@@ -5,6 +5,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { frameSize } from '#lib/engine/protocol'
+import { DEFAULT_COLOR_ORDER } from '#lib/engine/order'
 import { REFERENCE_STRIP_SHOW_MS, serialWireTimeMs } from '#lib/engine/serial'
 
 const inoPath = join(dirname(fileURLToPath(import.meta.url)), '../AmbiFluxSerialAfx/AmbiFluxSerialAfx.ino')
@@ -55,6 +56,14 @@ test('setRxBufferSize runs before Serial.begin, and show() is not on the reader 
   assert.doesNotMatch(readerBody, /stepDither16\s*\(/)
   assert.equal(defineNumber('DITHER16_STEP'), 257)
   assert.doesNotMatch(ino, /quantizeChannel/)
+})
+
+test('WS2812B order is NEO_GRB in both sketches and the engine default stays logical rgb', () => {
+  const nano = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../AmbiFluxNanoR4LampArray/AmbiFluxNanoR4LampArray.ino'), 'utf8')
+  assert.match(ino, /NEO_GRB\s*\+\s*NEO_KHZ800/)
+  assert.doesNotMatch(ino, /NEO_RGB/)
+  assert.match(nano, /NEO_GRB\s*\+\s*NEO_KHZ800/)
+  assert.equal(DEFAULT_COLOR_ORDER, 'rgb')
 })
 
 test('a full frame takes longer on the wire than the reference strip spends in show()', () => {

@@ -90,7 +90,7 @@ export interface EngineConfig {
   adjustment?: AdjustmentConfig
 }
 
-/** The reference rig: the 108-LED frame on the 27" panel, wired rgb. */
+/** The reference rig: the 108-LED frame on the 27" panel. Colour order is logical rgb; the firmware NEO_GRB flag matches the WS2812B. */
 export const DEFAULT_ENGINE_CONFIG: Readonly<EngineConfig> = Object.freeze({
   layout: Object.freeze({ kind: 'classic', ...REFERENCE_LAYOUT }),
   blacklist: Object.freeze([]) as unknown as BlacklistRange[],

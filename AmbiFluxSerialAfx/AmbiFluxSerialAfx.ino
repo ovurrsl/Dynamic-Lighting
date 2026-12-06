@@ -57,7 +57,11 @@ static_assert(RX_BUFFER_SIZE > 256,
 #define POWER_BUDGET_MA 1500
 #define LED_FULL_WHITE_MA 60
 
-Adafruit_NeoPixel strip(LED_COUNT, DATA_PIN, NEO_RGB + NEO_KHZ800);
+// WS2812B is GRB on the wire. setPixelColor() still takes logical r, g, b;
+// NEO_GRB is the only place that permutation happens. The host default
+// colorOrder is logical "rgb" (lib/engine/order.ts). Do not set the host
+// default to grb as well: that would swap red and green twice.
+Adafruit_NeoPixel strip(LED_COUNT, DATA_PIN, NEO_GRB + NEO_KHZ800);
 
 static uint8_t rxBuf[LED_COUNT * 6];
 static uint8_t hdr[6];

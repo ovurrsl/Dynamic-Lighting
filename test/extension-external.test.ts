@@ -1,0 +1,46 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+import { EXTERNAL_PANEL_ORIGINS, isAllowedExternalOrigin, stripExternalPreview } from '#lib/extension/external'
+import type { EngineStats } from '#lib/extension/messages'
+
+const manifest = JSON.parse(readFileSync(
+  join(dirname(fileURLToPath(import.meta.url)), '../extension/manifest.json'),
+  'utf8'
+)) as { externally_connectable: { matches: string[] } }
+
+test('externally_connectable is the panel origins, with localhost pinned to port 3000', () => {
+  const matches = manifest.externally_connectable.matches
+  assert.deepEqual(matches, EXTERNAL_PANEL_ORIGINS.map((origin) => `${origin}/*`))
+  assert.equal(matches.some((match) => match === 'http://localhost/*' || match === 'http://127.0.0.1/*'), false)
+  assert.equal(isAllowedExternalOrigin('http://localhost:3000'), true)
+  assert.equal(isAllowedExternalOrigin('http://127.0.0.1:3000'), true)
+  assert.equal(isAllowedExternalOrigin('http://localhost:3001'), false)
+  assert.equal(isAllowedExternalOrigin('http://localhost'), false)
+  assert.equal(isAllowedExternalOrigin('https://evil.example'), false)
+  assert.equal(isAllowedExternalOrigin(undefined), false)
+})
+
+test('an external status reply drops the LED preview and keeps the counters', () => {
+  const stats = {
+    state: 'running',
+    leds: 2,
+    capturedFrames: 1,
+    deliveredFps: 1,
+    interArrivalMs: { p50: 1, p99: 1, max: 1 },
+    captureGaps: 0,
+    pipelineDrops: 0,
+    processMs: { p50: 1, p99: 1, max: 1 },
+    outputFps: 1,
+    link: { mode: 'loopback', written: 1, dropped: 0, errors: 0, accepted: 1, rejected: 0 },
+    border: { unknown: false, topBottom: 0, leftRight: 0 },
+    preview: 'ff000000ff00'
+  } satisfies EngineStats
+  const stripped = stripExternalPreview(stats)
+  assert.equal('preview' in stripped, false)
+  assert.equal(stripped.leds, 2)
+  assert.equal(stripExternalPreview({ ...stats, preview: undefined }).preview, undefined)
+})

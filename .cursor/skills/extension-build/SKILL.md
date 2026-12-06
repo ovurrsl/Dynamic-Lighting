@@ -35,7 +35,7 @@ Load `extension/dist` as an unpacked extension. The manifest `key` keeps the id 
 
 - Screen selection lasts for the browser session and cannot be persisted.
 - DRM video (Netflix, Prime, Disney+) captures black.
-- `externally_connectable.matches` lists the panel origins (Hostinger, Vercel, localhost). A new public origin needs a match entry. Do not use a wildcard host.
+- `externally_connectable.matches` lists the panel origins. Localhost is only port 3000. A new public origin needs a match entry and the same origin in `lib/extension/external.ts`. Do not use a wildcard host or an unpinned localhost.
 - USB on the page uses the direct serial link. The extension is not required to light a strip from the panel.
 
 ## Check

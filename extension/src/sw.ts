@@ -1,6 +1,7 @@
 import { APP_VERSION } from '#data/version'
 
 import { DEFAULT_ENGINE_CONFIG, parseEngineConfig, type EngineConfig } from '#lib/engine/config'
+import { isAllowedExternalOrigin, stripExternalPreview } from '#lib/extension/external'
 import { isMessage, type EngineState, type EngineStats, type Message, type SolidColorCommand } from '#lib/extension/messages'
 
 /**
@@ -405,7 +406,7 @@ function handle (
             type: 'ambiflux/status-reply',
             version: APP_VERSION,
             state: snap.state,
-            stats: snap.stats
+            stats: external && snap.stats !== null ? stripExternalPreview(snap.stats) : snap.stats
           } satisfies Message)
         } catch (error) {
           sendResponse({ error: error instanceof Error ? error.message : String(error) })
@@ -414,6 +415,14 @@ function handle (
       return true
 
     case 'ambiflux/config':
+      if (external && !isAllowedExternalOrigin(sender.origin)) {
+        sendResponse({
+          type: 'ambiflux/config-reply',
+          config: null,
+          error: 'origin'
+        } satisfies Message)
+        return true
+      }
       void (async () => {
         try {
           const result = await setConfig(message.config)
@@ -488,6 +497,15 @@ function handle (
       return true
 
     case 'ambiflux/color':
+      if (external && !isAllowedExternalOrigin(sender.origin)) {
+        sendResponse({
+          type: 'ambiflux/color-reply',
+          ok: false,
+          mode: message.command.mode,
+          error: 'origin'
+        } satisfies Message)
+        return true
+      }
       void (async () => {
         try {
           sendResponse(await handleColorCommand(message.command))

@@ -20,6 +20,7 @@ Depo kökü **tek bir Next.js uygulaması.** Workspace yok, alt paket yok.
 | `supabase/migrations/` | Şema SQL'i, tek doğru kaynak | **çalışıyor** |
 | `test/` | 435 test, ağ ve veritabanı gerektirmez | **çalışıyor** |
 | `docs/hyperion-port-plan.md` | Hyperion.NG'den ne, nasıl, neden aktarılıyor | plan |
+| `docs/cursor.md` | Cursor kuralları, MCP sunucuları, skill'ler ve modlar | belge |
 | `AmbiFluxNanoR4LampArray/` | Eski HID LampArray firmware'i | ESP32-S3'e yeniden yazılacak |
 
 WinUI 3 masaüstü uygulaması **silindi** — Windows Dynamic Lighting kapsamdan
@@ -158,6 +159,11 @@ yaptığı iş asıl faydalı olan yarısı: işaret ettiğin veritabanının ko
 ## Dağıtım
 
 Bkz. [`docs/deploy.md`](docs/deploy.md).
+
+## Cursor
+
+Ajanın bu depoda gördüğü kurallar, MCP sunucuları ve skill'ler:
+[`docs/cursor.md`](docs/cursor.md).
 
 ## Lisans
 

@@ -18,7 +18,6 @@ import {
   Select,
   Slider,
   Surface,
-  Switch,
   TextField,
   parseColor,
   toast,
@@ -28,6 +27,7 @@ import {
 import { DeviceCard, type DeviceStatusSnapshot } from '#components/DeviceCard'
 import { LayoutCard } from '#components/LayoutCard'
 import { LedFrame } from '#components/LedFrame'
+import { PanelHero } from '#components/PanelHero'
 import { srgbToLinear, toHex, toLinear16, toRgb8 } from '#lib/colour'
 import {
   deletePreset,
@@ -135,124 +135,6 @@ function StripPreview ({
       }
       rects={rects}
     />
-  )
-}
-
-function StatusBadge ({
-  deviceStatus,
-  directSerial,
-  activeMode,
-  isEnabled,
-  browserCaptureRunning,
-  browserCaptureFps
-}: {
-  deviceStatus: DeviceStatusSnapshot | null
-  directSerial: DirectSerialSnapshot
-  activeMode: Exclude<ColorControlMode, 'off'>
-  isEnabled: boolean
-  browserCaptureRunning: boolean
-  browserCaptureFps: number
-}) {
-  if (!isEnabled) {
-    return (
-      <Chip color="default" size="sm" variant="soft">
-        <Chip.Label>Aydınlatma kapalı</Chip.Label>
-      </Chip>
-    )
-  }
-
-  if (browserCaptureRunning) {
-    if (activeMode === 'solid') {
-      return (
-        <Chip color="accent" size="sm" variant="soft">
-          <Chip.Label>Sabit renk etkin</Chip.Label>
-        </Chip>
-      )
-    }
-    const fps = browserCaptureFps > 0 ? ` · ${Math.round(browserCaptureFps)} fps` : ''
-    const usb = directSerial.connected ? ' · USB' : ''
-    return (
-      <Chip color="success" size="sm" variant="soft">
-        <Chip.Label>{`Tarayıcı yakalama${fps}${usb}`}</Chip.Label>
-      </Chip>
-    )
-  }
-
-  if (deviceStatus === null || deviceStatus.probe === null) {
-    if (directSerial.connected) {
-      return (
-        <Chip color="success" size="sm" variant="soft">
-          <Chip.Label>{`USB Bağlı · ${directSerial.portLabel ?? 'Arduino'}`}</Chip.Label>
-        </Chip>
-      )
-    }
-    return (
-      <Chip size="sm" variant="soft">
-        <Chip.Label>Eklenti aranıyor…</Chip.Label>
-      </Chip>
-    )
-  }
-
-  if (!deviceStatus.probe.available) {
-    if (directSerial.connected) {
-      return (
-        <Chip color="success" size="sm" variant="soft">
-          <Chip.Label>{`USB Bağlı · ${directSerial.portLabel ?? 'Arduino'}`}</Chip.Label>
-        </Chip>
-      )
-    }
-    return (
-      <Chip color="warning" size="sm" variant="soft">
-        <Chip.Label>Eklenti bağlı değil</Chip.Label>
-      </Chip>
-    )
-  }
-
-  if (deviceStatus.state === 'error') {
-    return (
-      <Chip color="danger" size="sm" variant="soft">
-        <Chip.Label>Motor hatası</Chip.Label>
-      </Chip>
-    )
-  }
-
-  if (deviceStatus.state === 'starting') {
-    return (
-      <Chip color="accent" size="sm" variant="soft">
-        <Chip.Label>Yakalama başlıyor</Chip.Label>
-      </Chip>
-    )
-  }
-
-  if (activeMode === 'solid') {
-    return (
-      <Chip color="accent" size="sm" variant="soft">
-        <Chip.Label>Sabit renk etkin</Chip.Label>
-      </Chip>
-    )
-  }
-
-  if (deviceStatus.state === 'running') {
-    const fps = deviceStatus.stats !== null ? ` · ${deviceStatus.stats.outputFps.toFixed(0)} fps` : ''
-    return (
-      <Chip color="success" size="sm" variant="soft">
-        <Chip.Label>{`Eklenti yakalama${fps}`}</Chip.Label>
-      </Chip>
-    )
-  }
-
-  if (directSerial.connected) {
-    return (
-      <Chip color="success" size="sm" variant="soft">
-        <Chip.Label>{`USB Bağlı · ${directSerial.portLabel ?? 'Arduino'}`}</Chip.Label>
-      </Chip>
-    )
-  }
-
-  return (
-    <Chip color="default" size="sm" variant="soft">
-      <Chip.Label>Eklenti hazır · Beklemede</Chip.Label>
-    </Chip>
   )
 }
 
@@ -704,54 +586,21 @@ export function ControlPanel ({
 
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-6 p-6">
-      <header className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold">AmbiFlux</h1>
-          {grant === null
-            ? (
-              <p className="flex items-center gap-2 text-sm text-muted">
-                <span>{isRefreshing ? 'Lisans doğrulanıyor…' : 'Lisanssız'}</span>
-                {onActivate !== undefined && (
-                  <Button size="sm" variant="secondary" onPress={onActivate}>
-                    Lisans ekle
-                  </Button>
-                )}
-              </p>
-              )
-            : (
-              <p className="text-sm text-muted">
-                {grant.tier} · {grant.seats.used}/{grant.seats.max} cihaz
-              </p>
-              )}
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <StatusBadge
-            activeMode={activeMode}
-            browserCaptureFps={browserCaptureFps}
-            browserCaptureRunning={browserCaptureRunning}
-            deviceStatus={deviceStatus}
-            directSerial={directSerial}
-            isEnabled={isEnabled}
-          />
-          <Button
-            isDisabled={!browserCaptureRunning && !displayCaptureSupported}
-            isPending={browserCaptureStarting}
-            size="sm"
-            variant={browserCaptureRunning ? 'danger-soft' : 'primary'}
-            onPress={() => { void handleToggleBrowserCapture() }}
-          >
-            {browserCaptureRunning ? 'Yakalamayı Durdur' : 'Ekrandan Yakala (Tarayıcı)'}
-          </Button>
-          <Switch isSelected={isEnabled} size="md" onChange={handleTogglePower}>
-            <Switch.Content>
-              <Switch.Control>
-                <Switch.Thumb />
-              </Switch.Control>
-              Aydınlatma
-            </Switch.Content>
-          </Switch>
-        </div>
-      </header>
+      <PanelHero
+        activeMode={activeMode}
+        browserCaptureFps={browserCaptureFps}
+        browserCaptureRunning={browserCaptureRunning}
+        browserCaptureStarting={browserCaptureStarting}
+        deviceStatus={deviceStatus}
+        directSerial={directSerial}
+        displayCaptureSupported={displayCaptureSupported}
+        grant={grant}
+        isEnabled={isEnabled}
+        isRefreshing={isRefreshing}
+        onActivate={onActivate}
+        onToggleBrowserCapture={() => { void handleToggleBrowserCapture() }}
+        onTogglePower={handleTogglePower}
+      />
 
       <main className="flex flex-col gap-6">
         <div className="grid gap-6 lg:grid-cols-2">

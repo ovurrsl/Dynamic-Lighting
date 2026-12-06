@@ -1,6 +1,6 @@
 # Dağıtım
 
-Uygulama sıradan bir Next.js 16 Node sürecidir. Barındırıcıya özel dosya, başlık
+Uygulama sıradan bir Next.js 16 Node 26 sürecidir. Barındırıcıya özel dosya, başlık
 veya çalışma zamanı yoktur. Ücretsizdir: imza anahtarı ve veritabanı gerekmez.
 
 ## Üç yol

@@ -5,7 +5,7 @@ cPanel betiği veya başlık algılama kodu yoktur.
 
 ## Panel
 
-1. Node.js uygulaması olarak kök dizini seçin. Node 22.
+1. Node.js uygulaması olarak kök dizini seçin. Node 26 (`.nvmrc`).
 2. Kurulum: `npm install`
 3. Derleme: `npm run build`
 4. Başlatma: `npm start` (`next start`). Framework algılama `.next/` arıyorsa

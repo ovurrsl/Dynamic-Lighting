@@ -1,17 +1,14 @@
 ---
-description: Control-plane HTTP handlers, licence tokens, and how to test them
-globs: lib/api/**/*.ts,app/**/route.ts,lib/licence.ts,lib/auth.ts,lib/grant.ts,lib/client-api.ts,lib/storage/**/*.ts,test/api.test.ts,test/client-api.test.ts,test/backend-hardening.test.ts
+description: Control-plane HTTP handlers and how to test them
+globs: lib/api/**/*.ts,app/**/route.ts,lib/auth.ts,test/api.test.ts,test/backend-hardening.test.ts
 alwaysApply: false
 ---
 
-# API and licence
+# API
 
-Handlers live in `lib/api/` and take a web `Request`. Route files only re-export them. Licence routes set `runtime = 'nodejs'` (Ed25519 is not on the edge) and `dynamic = 'force-dynamic'`.
+Handlers live in `lib/api/` and take a web `Request`. Route files only re-export them. The app is free: there is no licence, no token, and no database.
 
-- The token is the credential. Presets trust the verified token, not a session.
-- `features` is inside the signed payload. The client reads rights from verified data. Do not gate a feature on a local boolean.
-- Refresh accepts an expired token. Only 401/403/404 clears a stored token; offline, 429, and 5xx must leave it in place.
+- Remaining routes are liveness, readiness, version, and the update manifest. Do not add a licence or account gate.
+- Profiles live in the browser (`lib/local-presets.ts`), not on the server.
 - Tests call the handlers directly (`test/harness.ts`). Do not require a listening server, a port, or a network call for the suite.
-- `STORAGE=memory` and `AF-DEV-0000-0000` exist only under `npm run dev`. Production config rejects them.
-- Supabase tables have RLS on and no policies. The API uses the service role. Do not open a public policy to "make a query work".
-- Read `lib/licence.ts` before changing signing, encoding, or the `features` sort. Pinned behaviour is tested.
+- Rate limits are per route and client address, in process memory.

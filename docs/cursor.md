@@ -23,7 +23,7 @@ Kurallar `.mdc` ve ön bilgi bloğu ister. `.cursor/rules` içindeki düz `.md` 
 |---|---|
 | `ambiflux.mdc` | Her sohbet |
 | `design.mdc` | `components/`, `app/` arayüzü ve `app/styles.css` |
-| `api.mdc` | `lib/api`, route adaptörleri, lisans, depolama |
+| `api.mdc` | `lib/api` ve route adaptörleri. Uygulama ücretsizdir; lisans yoktur |
 | `engine.mdc` | `lib/engine` ve motor testleri |
 | `extension.mdc` | Eklenti, mesaj sözleşmesi, tarayıcı yakalama, seri port |
 
@@ -47,7 +47,7 @@ Cursor'da ayrı bir `modes.json` yok. Özel mod, bir skill'dir: sohbette `/` yaz
 
 | Skill | Ne zaman | Mod rozeti |
 |---|---|---|
-| `/api-licence` | Lisans, preset, route, imza | kalkan, mavi |
+| `/api` yok | Lisans skill'i kaldırıldı. Uygulama ücretsizdir | — |
 | `/engine` | `lib/engine`, örnekleme, protokol | beher, camgöbeği |
 | `/extension-build` | MV3 eklenti, yakalama, seri | uçbirim, mor |
 | `/firmware` | `.ino`, ESP32, HID. Eskiz emekli HID yoludur | kod, turuncu |

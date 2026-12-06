@@ -3,7 +3,6 @@
 import { Button, Chip, Surface, Switch, Typography } from '@heroui/react'
 
 import type { DeviceStatusSnapshot } from '#components/DeviceCard'
-import type { LicenceGrant } from '#lib/client-api'
 import type { ColorControlMode } from '#lib/extension/messages'
 import type { DirectSerialSnapshot } from '#lib/web-serial'
 
@@ -136,9 +135,6 @@ function StatusBadge ({
 }
 
 export function PanelHero ({
-  grant,
-  isRefreshing,
-  onActivate,
   deviceStatus,
   directSerial,
   activeMode,
@@ -150,9 +146,6 @@ export function PanelHero ({
   onToggleBrowserCapture,
   onTogglePower
 }: {
-  grant: LicenceGrant | null
-  isRefreshing: boolean
-  onActivate?: () => void
   deviceStatus: DeviceStatusSnapshot | null
   directSerial: DirectSerialSnapshot
   activeMode: Exclude<ColorControlMode, 'off'>
@@ -164,10 +157,6 @@ export function PanelHero ({
   onToggleBrowserCapture: () => void
   onTogglePower: (enabled: boolean) => void
 }) {
-  const licenceText = grant === null
-    ? (isRefreshing ? 'Lisans doğrulanıyor…' : 'Lisanssız')
-    : `${grant.tier} · ${grant.seats.used}/${grant.seats.max} cihaz`
-
   return (
     <header>
       <Surface
@@ -182,16 +171,6 @@ export function PanelHero ({
               <Typography color="muted" type="body-sm">
                 Ekranı takip eden monitör arkası ambilight.
               </Typography>
-            </div>
-            <div className="flex flex-wrap items-center gap-3">
-              <Typography color="muted" type="body-sm">
-                <span role="status">{licenceText}</span>
-              </Typography>
-              {grant === null && onActivate !== undefined && (
-                <Button size="sm" variant="secondary" onPress={onActivate}>
-                  Lisans ekle
-                </Button>
-              )}
             </div>
           </div>
 

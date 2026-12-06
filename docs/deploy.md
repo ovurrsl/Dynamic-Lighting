@@ -23,18 +23,12 @@ yüzden.
 
 Project → Settings → Environment Variables:
 
-```
-LICENCE_SIGNING_KEY=<npm run keygen çıktısındaki özel anahtar>
-SUPABASE_URL=https://qiyaoirwggsegfmjajmi.supabase.co
-SUPABASE_SERVICE_ROLE_KEY=<Supabase → Settings → API → service_role>
-```
+Uygulama ücretsizdir. `LICENCE_SIGNING_KEY`, `SUPABASE_URL` ve servis rolü
+anahtarı artık okunmaz. İstersen hız sınırı için `RATE_LIMIT_MAX` ve
+`RATE_LIMIT_WINDOW_MS` koy. Ayrıntı `.env.example`.
 
-`NODE_ENV`'i Vercel veriyor. `PORT` serverless'te anlamsız.
-
-**`NEXT_PUBLIC_` ön eki kullanma.** Next o ön eke sahip her şeyi tarayıcı
-paketine gömüyor; `LICENCE_SIGNING_KEY` lisans üretebilen bir özel anahtar.
-`lib/config.ts` bu hatayı yakalayıp açılışı reddediyor, ama en baştan yapmamak
-daha iyi.
+**`NEXT_PUBLIC_` ön ekiyle gizli bir ad kullanma.** Next o ön eki tarayıcı
+paketine gömer. `lib/config.ts` bunu yakalayıp hazırlığı 503 yapar.
 
 ### Ticari kullanım: Hobby planı yetmiyor
 
@@ -93,55 +87,20 @@ Bilinmesi gereken üç Hostinger davranışı:
 3. **Ücretsiz SSL var ve gerekli.** Tarayıcı tarafındaki Web Serial ve
    `getDisplayMedia` **secure context** şart koşuyor.
 
-## Veritabanı kurulumu
+## Veritabanı
 
-Şema `supabase/migrations/` altında ve tek doğru kaynak orası.
-
-```bash
-supabase db push          # ya da dosyaları SQL editörüne yapıştır
-npm run migrate           # oluşturmaz, DOĞRULAR
-```
-
-`npm run migrate` üç şeyi kontrol ediyor: tablolar okunabiliyor mu,
-`record_activation` fonksiyonu var mı (bilinmeyen bir lisansı reddederek
-kanıtlıyor), ve `SUPABASE_ANON_KEY` verilmişse **anon anahtarının gerçekten
-hiçbir şey okuyamadığı.** Sorun varsa sıfırdan farklı çıkıyor.
-
-İlk lisansı ekle:
-
-```sql
-insert into licences (licence_key, tier, max_seats, status, features)
-values ('AF-XXXX-XXXX-XXXX', 'pro', 3, 'active', '["ambilight","hdr","presets"]'::jsonb);
-```
-
-Ödeme sağlayıcısı (Lemon Squeezy / Paddle) bağlandığında bu satırı webhook
-oluşturacak.
-
-### Neden MySQL değil Postgres
-
-Karar kapasiteyle ilgili değil — iş yükü günde birkaç lisans çağrısı, ikisi de
-fazlasıyla yeter. Belirleyici olan **serverless'ten erişilebilirlik:**
-
-- Serverless fonksiyon çağrılar arasında bağlantı havuzu tutamıyor. Her çağrı
-  kendi bağlantısını açardı, ve paylaşımlı barındırmada tavan dar: Hostinger'ın
-  yayınladığı limitlere göre MySQL **kullanıcı başına 25-200 eşzamanlı bağlantı**
-  (plana göre; giriş paketlerinde 25), global tavan 500. Bir trafik dalgası bunu
-  tüketir.
-- Uzaktan MySQL erişimi paylaşımlı barındırmada genelde kaynak adres kısıtına
-  bağlı, Vercel'in çıkış adresleri ise sabit değil. Bunu kendi panelinde
-  doğrulaman gerekir — ama üstteki havuz sorunu tek başına yeterli sebep.
-
-Supabase HTTP üzerinden konuşuyor. Yanlış yapılacak bir havuz yok, yani **aynı
-kod** uzun ömürlü bir `next start` sürecinde de, istek başına bir fonksiyonda da
-değişmeden çalışıyor. `lib/storage/supabase.ts` istemciyi tembel yüklüyor, tıpkı
-`mysql2`'nin yüklendiği gibi — `/healthz` sürücüye hiç dokunmuyor.
+Uygulama veritabanı kullanmaz. Eski bir Supabase projesinde lisans tabloları
+duruyorsa `supabase/migrations/20261206000004_drop_licensing.sql` dosyasını SQL
+editöründe bir kez çalıştır. Bu, `licences`, `activations`, `presets` tablolarını
+ve `claim_activation` / `record_activation` fonksiyonlarını düşürür. Eski
+migration dosyalarına dokunma.
 
 ## Doğrulama
 
 ```bash
-curl https://<alan-adın>/healthz            # veritabanına dokunmaz
-curl https://<alan-adın>/readyz             # veritabanını ve yapılandırmayı kontrol eder
-curl https://<alan-adın>/v1/version         # lisans açık anahtarını döner
+curl https://<alan-adın>/healthz            # süreç ayakta mı
+curl https://<alan-adın>/readyz             # yapılandırma sağlam mı
+curl https://<alan-adın>/v1/version         # sürüm
 curl https://<alan-adın>/v1/nope            # JSON 404 dönmeli, HTML değil
 ```
 
@@ -150,8 +109,7 @@ curl https://<alan-adın>/v1/nope            # JSON 404 dönmeli, HTML değil
 | Yanıt | Anlamı |
 |---|---|
 | `{"status":"ok"}` | Her şey yerinde |
-| `{"status":"misconfigured","problems":[...]}` | Ortam değişkeni eksik/yanlış — hangisi olduğunu söylüyor |
-| `{"status":"degraded"}` | Yapılandırma doğru, veritabanına ulaşılamıyor |
+| `{"status":"misconfigured","problems":[...]}` | Ortam değişkeni yanlış — hangisi olduğunu söylüyor |
 
 Bu ayrım Fastify'dan gelen bir şeyin yerini alıyor: orada yanlış yapılandırılmış
 uygulama açılmayı reddediyordu ve operatör bunu açılış log'unda görüyordu.

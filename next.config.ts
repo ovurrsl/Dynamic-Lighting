@@ -26,25 +26,16 @@ const nextConfig: NextConfig = {
   experimental: { turbopackPluginRuntimeStrategy: 'workerThreads' },
 
   // Fail the build on a type error rather than shipping it. This is the default,
-  // stated explicitly because turning it off is a common shortcut and this is a
-  // licensing service.
+  // stated explicitly because turning it off is a common shortcut.
   typescript: { ignoreBuildErrors: false },
 
-  // The licence API must never be cached by a CDN: a token response is specific
-  // to one machine fingerprint and one moment.
+  // Health probes must not be cached: a cached /healthz would report a dead
+  // process as alive.
   async headers () {
     return [
       {
         source: '/:path*',
         headers: SECURITY_HEADERS
-      },
-      {
-        source: '/v1/licence/:path*',
-        headers: [{ key: 'cache-control', value: 'no-store, max-age=0' }]
-      },
-      {
-        source: '/v1/presets/:path*',
-        headers: [{ key: 'cache-control', value: 'no-store, max-age=0' }]
       },
       {
         source: '/healthz',

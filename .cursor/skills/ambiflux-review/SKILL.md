@@ -28,15 +28,14 @@ npm run typecheck
 |---|---|
 | `extension/`, `lib/extension`, `lib/engine` shipped to the extension | `npm run typecheck:extension` and `npm run build:extension` |
 | `app/`, `components/`, CSS | `npm run build`, then the page in a browser |
-| Licence signing or storage | re-read `lib/licence.ts` and the API tests; confirm no key was committed |
+| API routes | confirm no licence, token, or database client came back |
 
 ## UI pass
 
-On the control panel, with no licence and with the activation modal:
+On the control panel:
 
-- Hero still shows AmbiFlux, the licence state, the status chip, Aydınlatma, and Ekrandan Yakala.
-- Lisans ekle opens the modal and Kapat / success still returns to the panel. The panel underneath must stay mounted.
-- Renk, önizleme, profiller, yerleşim, and cihaz cards still render. Capture controls in the preview card still call the same handlers.
+- Hero still shows AmbiFlux, the status chip, Aydınlatma, and Ekrandan Yakala. There is no licence state and no activation modal.
+- Renk, önizleme, profiller, yerleşim, and cihaz cards still render. Capture controls in the preview card still call the same handlers. Profiles save in this browser.
 - Narrow width: the hero stacks and the capture label is not clipped.
 
 ## What to flag

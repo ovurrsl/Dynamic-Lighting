@@ -30,12 +30,11 @@ import { LedFrame } from '#components/LedFrame'
 import { PanelHero } from '#components/PanelHero'
 import { srgbToLinear, toHex, toLinear16, toRgb8 } from '#lib/colour'
 import {
-  deletePreset,
-  listPresets,
-  savePreset,
-  type LicenceGrant,
-  type Preset
-} from '#lib/client-api'
+  deleteLocalPreset,
+  readLocalPresets,
+  upsertLocalPreset,
+  type LocalPreset
+} from '#lib/local-presets'
 import {
   DEFAULT_ENGINE_CONFIG,
   parseEngineConfig,
@@ -139,31 +138,10 @@ function StripPreview ({
 }
 
 /**
- * The panel opens without a licence.
- *
- * Be clear about what this does: the wall is gone for EVERYONE, not just for the
- * owner. On a public page there is no way to recognise one person without a
- * credential, and the credential would be the licence key - which is the thing
- * we are trying not to ask for. So the licence stops guarding the door and
- * guards entitlements instead, which is how it was designed: `features` lives
- * inside the signed token and the client reads its rights from verified data.
- *
- * Nothing is weakened by this. No feature is gated in the UI today, and when one
- * is, it will read grant.features - which is null here and therefore grants
- * nothing.
+ * The panel is free. Every control is available without an account. Profiles
+ * are stored in this browser.
  */
-export function ControlPanel ({
-  grant,
-  token,
-  isRefreshing = false,
-  onActivate
-}: {
-  grant: LicenceGrant | null
-  token?: string | null
-  isRefreshing?: boolean
-  onActivate?: () => void
-}) {
-  const authToken = token ?? grant?.token ?? null
+export function ControlPanel () {
   const [color, setColor] = useState<Color>(() => parseColor('#3b82f6'))
   const [brightness, setBrightness] = useState(70)
   const [isEnabled, setIsEnabled] = useState(true)
@@ -254,7 +232,7 @@ export function ControlPanel ({
   }, [config])
 
   // Cloud Presets state
-  const [presets, setPresets] = useState<Preset[]>([])
+  const [presets, setPresets] = useState<LocalPreset[]>([])
   const [presetsLoading, setPresetsLoading] = useState(false)
   const [presetsError, setPresetsError] = useState<string | null>(null)
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null)
@@ -449,37 +427,17 @@ export function ControlPanel ({
   }, [brightness, dispatchColorCommand])
 
   useEffect(() => {
-    if (authToken === null) {
-      setPresets([])
-      setSelectedPresetId(null)
+    try {
+      const items = readLocalPresets()
+      setPresets(items)
+      setSelectedPresetId(items[0]?.id ?? null)
       setPresetsError(null)
-      return
+    } catch (error) {
+      setPresetsError(error instanceof Error ? error.message : 'Profiller yüklenemedi.')
+    } finally {
+      setPresetsLoading(false)
     }
-
-    let cancelled = false
-    setPresetsLoading(true)
-    setPresetsError(null)
-
-    listPresets(authToken)
-      .then((items) => {
-        if (cancelled) return
-        setPresets(items)
-        setSelectedPresetId((current) =>
-          current !== null && items.some((item) => item.id === current)
-            ? current
-            : (items[0]?.id ?? null)
-        )
-      })
-      .catch((error) => {
-        if (cancelled) return
-        setPresetsError(error instanceof Error ? error.message : 'Profiller yüklenemedi.')
-      })
-      .finally(() => {
-        if (!cancelled) setPresetsLoading(false)
-      })
-
-    return () => { cancelled = true }
-  }, [authToken])
+  }, [])
 
   const handleApplyPreset = useCallback(() => {
     if (selectedPresetId === null) return
@@ -505,8 +463,7 @@ export function ControlPanel ({
     }
   }, [presets, selectedPresetId])
 
-  const handleSavePreset = useCallback(async () => {
-    if (authToken === null) return
+  const handleSavePreset = useCallback(() => {
     const trimmed = presetName.trim()
     if (trimmed.length === 0) {
       toast.warning('Profil adı gerekli', {
@@ -521,13 +478,12 @@ export function ControlPanel ({
     setPresetBusy('save')
     setPresetsError(null)
     try {
-      await savePreset(authToken, id, trimmed, { schemaVersion: 1, config: draftConfig })
-      const updated = await listPresets(authToken)
+      const updated = upsertLocalPreset({ id, name: trimmed, payload: { schemaVersion: 1, config: draftConfig } })
       if (!mountedRef.current) return
       setPresets(updated)
       setSelectedPresetId(id)
       toast.success('Profil kaydedildi', {
-        description: `"${trimmed}" bulut hesabınıza kaydedildi.`
+        description: `"${trimmed}" bu tarayıcıya kaydedildi.`
       })
     } catch (error) {
       if (!mountedRef.current) return
@@ -537,18 +493,17 @@ export function ControlPanel ({
     } finally {
       if (mountedRef.current) setPresetBusy(null)
     }
-  }, [authToken, draftConfig, presetName, presets])
+  }, [draftConfig, presetName, presets])
 
-  const handleDeletePreset = useCallback(async () => {
-    if (authToken === null || selectedPresetId === null) return
+  const handleDeletePreset = useCallback(() => {
+    if (selectedPresetId === null) return
     const target = presets.find((item) => item.id === selectedPresetId)
     if (target === undefined) return
 
     setPresetBusy('delete')
     setPresetsError(null)
     try {
-      await deletePreset(authToken, target.id)
-      const remaining = presets.filter((item) => item.id !== target.id)
+      const remaining = deleteLocalPreset(target.id)
       if (!mountedRef.current) return
       setPresets(remaining)
       setSelectedPresetId(remaining[0]?.id ?? null)
@@ -563,7 +518,7 @@ export function ControlPanel ({
     } finally {
       if (mountedRef.current) setPresetBusy(null)
     }
-  }, [authToken, presets, selectedPresetId])
+  }, [presets, selectedPresetId])
 
   const effectiveBrightness = isEnabled ? brightness : 0
   const extensionAvailable = deviceStatus?.probe?.available === true
@@ -594,10 +549,7 @@ export function ControlPanel ({
         deviceStatus={deviceStatus}
         directSerial={directSerial}
         displayCaptureSupported={displayCaptureSupported}
-        grant={grant}
         isEnabled={isEnabled}
-        isRefreshing={isRefreshing}
-        onActivate={onActivate}
         onToggleBrowserCapture={() => { void handleToggleBrowserCapture() }}
         onTogglePower={handleTogglePower}
       />
@@ -814,24 +766,10 @@ export function ControlPanel ({
           <Card.Header>
             <Card.Title render={(props) => <h2 {...props} />}>Profiller</Card.Title>
             <Card.Description>
-              Monitör yerleşimini ve kalibrasyon ayarlarını bulut hesabınıza kaydedin veya geri yükleyin.
+              Monitör yerleşimini ve kalibrasyon ayarlarını bu tarayıcıya kaydedin veya geri yükleyin.
             </Card.Description>
           </Card.Header>
           <Card.Content className="flex flex-col gap-4">
-            {authToken === null
-              ? (
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-default/40 p-3 text-sm">
-                  <span className="text-muted">
-                    Profilleri cihazlar arasında eşitlemek için lisansınızı etkinleştirin.
-                  </span>
-                  {onActivate !== undefined && (
-                    <Button size="sm" variant="secondary" onPress={onActivate}>
-                      Lisans ekle
-                    </Button>
-                  )}
-                </div>
-                )
-              : (
                 <>
                   <div className="flex flex-wrap items-end gap-3">
                     <Select
@@ -910,7 +848,6 @@ export function ControlPanel ({
                     </Alert>
                   )}
                 </>
-                )}
           </Card.Content>
         </Card>
 

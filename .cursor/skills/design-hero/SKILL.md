@@ -24,10 +24,10 @@ Keep these when you change it:
 
 - One `Surface`, the HeroUI type scale, Turkish sentence case, one primary button (screen capture). The power switch stays a switch, not a second primary button.
 - Status uses `Chip` colours for meaning (off, capture, warning, error). Colour is not the only text.
-- The same actions the panel already had: licence add, lighting, browser capture. Do not drop them while restyling.
+- The same actions the panel already had: lighting and browser capture. There is no licence button. Do not add one while restyling.
 - Semantic tokens only. No second palette, no icon font, no gradient decoration.
 - `Card` already applies `shadow-surface`. `Surface` does not, so the hero sets it. Dark mode's surface shadow is transparent; the `border-border` is what matches the cards.
 
 ## Check
 
-`npm run typecheck` and `npm run build`. Then open `npm run dev` and use the hero: the licence button opens the activation modal, the lighting switch still toggles, and the capture button still starts and stops. Check a narrow viewport as well as a desktop width. The `next-dev-loop` skill in `.claude/skills/next-dev-loop/` is the runtime check when `next dev` is up.
+`npm run typecheck` and `npm run build`. Then open `npm run dev` and use the hero: the lighting switch still toggles, and the capture button still starts and stops. Check a narrow viewport as well as a desktop width. The `next-dev-loop` skill in `.claude/skills/next-dev-loop/` is the runtime check when `next dev` is up.

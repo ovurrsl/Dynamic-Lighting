@@ -17,7 +17,7 @@ Depo kökü **tek bir Next.js uygulaması.** Workspace yok, alt paket yok.
 | `lib/extension/` | Panel ile eklentinin ortak mesaj sözleşmesi | **çalışıyor** |
 | `extension/` | Chrome eklentisi (MV3): yakalama + hat + seri port, offscreen document'ta | **derleniyor**, gerçek ekranda henüz ölçülmedi |
 | `components/` | HeroUI v3 ekranları | **çalışıyor** |
-| `supabase/migrations/` | Şema SQL'i, tek doğru kaynak | **çalışıyor** |
+| `supabase/migrations/` | Eski lisans şeması ve onu düşüren migration. Uygulama artık bağlanmaz | tarih |
 | `test/` | 435 test, ağ ve veritabanı gerektirmez | **çalışıyor** |
 | `docs/hyperion-port-plan.md` | Hyperion.NG'den ne, nasıl, neden aktarılıyor | plan |
 | `docs/cursor.md` | Cursor kuralları, MCP sunucuları, skill'ler ve modlar | belge |
@@ -62,19 +62,8 @@ npm run dev       # http://localhost:3000
 npm run build
 ```
 
-`npm run dev` kalıcı imza anahtarı olmadan çalışır: geçici bir anahtar üretip
-yüksek sesle uyarır ve bellek içi depolamayı bir geliştirme lisansıyla
-(`AF-DEV-0000-0000`) tohumlar. Üretimde ikisi de reddedilir.
-
-```bash
-curl -X POST localhost:3000/v1/licence/activate \
-  -H 'content-type: application/json' \
-  -d '{"licenceKey":"AF-DEV-0000-0000","fingerprint":"fingerprint-demo12345678"}'
-```
-
-> **Tuzak:** `next start` kendisi `NODE_ENV=production` set ediyor, yani
-> derlenmiş bir build'i `STORAGE=memory` ile çalıştıramazsın — config bunu
-> bilerek reddediyor. Bellek içi depolama `npm run dev` içindir.
+Uygulama ücretsizdir. İmza anahtarı, hesap ve veritabanı yoktur. `npm run dev`
+ek bir ortam değişkeni istemez. Profiller bu tarayıcıda durur.
 
 ## Motor: tarayıcı eklentisi
 
@@ -117,44 +106,16 @@ nasıl ve hangi kusuru dışarıda bırakılarak aktarıldığı her modülün b
 
 | Uç nokta | Ne yapar |
 |---|---|
-| `GET /healthz` | Canlılık. Veritabanına **dokunmaz** — en ucuz ısıtma pingi |
-| `GET /readyz` | Hazırlık. Veritabanını *ve* yapılandırmayı kontrol eder |
-| `GET /v1/version` | Sürüm + lisans **açık anahtarı** |
-| `POST /v1/licence/activate` | Lisans anahtarı + makine parmak izi → imzalı token |
-| `POST /v1/licence/refresh` | Token yenileme. Süresi geçmiş token'ı **kabul eder** |
-| `GET/PUT/DELETE /v1/presets[/:id]` | Monitör profilleri. Token'ın kendisi kimlik bilgisi |
+| `GET /healthz` | Canlılık |
+| `GET /readyz` | Hazırlık. Yapılandırmayı kontrol eder; veritabanı yoktur |
+| `GET /v1/version` | Sürüm |
 | `GET /v1/updates/manifest` | Motor ve firmware sürüm bilgisi |
 | `* /v1/*` (eşleşmeyen) | JSON 404 — API istemcisi HTML hata sayfası almamalı |
 
-### Lisans tasarımının iki kasıtlı kararı
-
-**Token'lar çevrimdışı doğrulanıyor.** Ed25519 imzalı; istemci gömülü açık
-anahtarla kendi başına doğruluyor. Sunucu yalnızca sıradaki token'ı üretmek için
-gerekiyor — motorun **fail-open** olmasını mümkün kılan şey bu.
-
-**Yetkiler imzanın içinde.** `features` dizisi imzalanan payload'da; istemci
-haklarını yerel bir boolean'dan değil doğrulanmış veriden okuyor. Böylece lisans
-kontrolünü yamalamak premium özellikleri **kapalı** bırakıyor, açık değil.
-
-Dürüst olmak gerekirse: bu korsan kullanımı **engellemiyor.** Yerelde çalışan bir
-ikili her zaman yamalanabilir. Barındırmanın kazandırdığı şeyler iptal edebilme,
-merkezi güncelleme ve sunucuda kalan kodun korunması.
-
-## Veritabanı
-
-Supabase (Postgres 17), `eu-central-1`. Şema `supabase/migrations/` altında.
-
-**Row Level Security açık ve politikası yok.** Bu isteğe bağlı değil: Supabase
-`public` şemasındaki her tabloyu anon anahtarıyla PostgREST üzerinden yayınlıyor
-ve anon anahtarı tasarımı gereği herkese açık. RLS kapalıyken o anahtarı tutan
-herkes `select * from licences` çekip bugüne kadar ürettiğimiz **tüm lisans
-anahtarlarını** alabilirdi. API servis rolüyle bağlandığı için RLS'i atlıyor;
-anon anahtarı sızarsa hiçbir şey okuyamıyor. İki yönden de doğrulandı.
-
-`npm run migrate` şema **oluşturmuyor**, şemayı **doğruluyor** — PostgREST DDL
-çalıştıramıyor, o yüzden şema değişiklikleri migration dosyalarına ait. Script'in
-yaptığı iş asıl faydalı olan yarısı: işaret ettiğin veritabanının kodun beklediği
-şemaya sahip olup olmadığını söylüyor ve olmadığında sıfırdan farklı çıkıyor.
+Uygulama ücretsizdir. Lisans, koltuk ve sunucu profili yoktur. Eski bir
+Supabase kurduysanız `supabase/migrations/20261206000004_drop_licensing.sql`
+dosyasını bir kez uygulayın; tabloları ve `claim_activation` /
+`record_activation` fonksiyonlarını düşürür.
 
 ## Dağıtım
 

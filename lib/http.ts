@@ -14,9 +14,8 @@ import type { ZodError } from 'zod'
  */
 
 const NO_STORE = {
-  // A licence response is specific to one machine and one moment. Next caches
-  // aggressively by default and a cached token would be a correctness bug, not
-  // just a stale read.
+  // Next caches aggressively by default. API responses here are live status,
+  // not documents, so a cache hit would be a stale read.
   'cache-control': 'no-store, max-age=0',
   'content-type': 'application/json; charset=utf-8'
 } as const

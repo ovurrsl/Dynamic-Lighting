@@ -26,7 +26,7 @@ import {
 
 import { DeviceCard, type DeviceStatusSnapshot } from '#components/DeviceCard'
 import { LayoutCard } from '#components/LayoutCard'
-import { LedFrame } from '#components/LedFrame'
+import { LedColorPreview } from '#components/LedColorPreview'
 import { PanelHero } from '#components/PanelHero'
 import { srgbToLinear, toHex, toLinear16, toRgb8 } from '#lib/colour'
 import {
@@ -117,7 +117,7 @@ function StripPreview ({
   }, [color, brightness])
 
   return (
-    <LedFrame
+    <LedColorPreview
       aspectRatio={frameAspect(config.layout)}
       colorAt={(index) => {
         if (useLivePreview && livePreviewHex !== null) {
@@ -126,7 +126,6 @@ function StripPreview ({
         }
         return solidCss
       }}
-      glow={brightness > 0}
       label={
         brightness > 0
           ? (useLivePreview ? `${rects.length} LED canlı ekran önizlemesi` : `${rects.length} LED önizlemesi`)

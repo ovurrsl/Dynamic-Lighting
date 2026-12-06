@@ -1,19 +1,17 @@
-'use client'
+import dynamic from 'next/dynamic'
 
-import { Toast } from '@heroui/react'
+import { HeroShell } from '#components/HeroShell'
 
-import { ControlPanel } from '#components/ControlPanel'
+const ControlPanel = dynamic(
+  () => import('#components/ControlPanel').then((mod) => mod.ControlPanel),
+  { loading: () => <HeroShell /> }
+)
 
 /**
- * The panel shell. A client component on purpose: it reads localStorage and
- * holds session state, neither of which exists during a server render.
+ * The hero shell is the first paint. The panel chunk, then the layout and
+ * device cards, stream in behind Suspense. Capture and serial state stay in
+ * the client panel.
  */
 export default function Page () {
-  return (
-    <>
-      {/* Mounted once. HeroUI v3 has no provider, but toasts need this. */}
-      <Toast.Provider />
-      <ControlPanel />
-    </>
-  )
+  return <ControlPanel />
 }

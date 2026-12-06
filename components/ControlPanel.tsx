@@ -1,6 +1,7 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import dynamic from 'next/dynamic'
 import {
   Alert,
   Button,
@@ -20,12 +21,12 @@ import {
   Surface,
   TextField,
   parseColor,
+  Toast,
   toast,
   type Color
 } from '@heroui/react'
 
-import { DeviceCard, type DeviceStatusSnapshot } from '#components/DeviceCard'
-import { LayoutCard } from '#components/LayoutCard'
+import type { DeviceStatusSnapshot } from '#components/DeviceCard'
 import { LedColorPreview } from '#components/LedColorPreview'
 import { PanelHero } from '#components/PanelHero'
 import { srgbToLinear, toHex, toLinear16, toRgb8 } from '#lib/colour'
@@ -47,6 +48,25 @@ import { sendColorCommand, startExtensionCapture, stopEngine } from '#lib/extens
 import { clamp01 } from '#lib/light'
 import { frameAspect } from '#lib/preview'
 import { buildSolidAfxFrame, createDirectSerialLink, type DirectSerialSnapshot } from '#lib/web-serial'
+
+const LayoutCard = dynamic(() => import('#components/LayoutCard').then((mod) => mod.LayoutCard), {
+  loading: () => <SectionFallback title="Yerleşim" />
+})
+
+const DeviceCard = dynamic(() => import('#components/DeviceCard').then((mod) => mod.DeviceCard), {
+  loading: () => <SectionFallback title="Cihaz" />
+})
+
+function SectionFallback ({ title }: { title: string }) {
+  return (
+    <Card>
+      <Card.Header>
+        <Card.Title>{title}</Card.Title>
+        <Card.Description>Yükleniyor.</Card.Description>
+      </Card.Header>
+    </Card>
+  )
+}
 
 const PRESET_COLORS = [
   '#ef4444', '#f97316', '#eab308', '#22c55e',
@@ -540,6 +560,7 @@ export function ControlPanel () {
 
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-6 p-6">
+      <Toast.Provider />
       <PanelHero
         activeMode={activeMode}
         browserCaptureFps={browserCaptureFps}
@@ -850,12 +871,15 @@ export function ControlPanel () {
           </Card.Content>
         </Card>
 
-        <LayoutCard
-          externalConfig={externalLayoutSync}
-          onConfig={setConfig}
-          onDraftConfig={setDraftConfig}
-        />
+        <Suspense fallback={<SectionFallback title="Yerleşim" />}>
+          <LayoutCard
+            externalConfig={externalLayoutSync}
+            onConfig={setConfig}
+            onDraftConfig={setDraftConfig}
+          />
+        </Suspense>
 
+        <Suspense fallback={<SectionFallback title="Cihaz" />}>
         <DeviceCard
           browserCaptureRunning={browserCaptureRunning}
           browserCaptureSupported={displayCaptureSupported}
@@ -888,6 +912,7 @@ export function ControlPanel () {
           onStatusChange={setDeviceStatus}
           onToggleBrowserCapture={() => { void handleToggleBrowserCapture() }}
         />
+        </Suspense>
       </main>
     </div>
   )

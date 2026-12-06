@@ -7,7 +7,7 @@ import { createColorOrder, type ColorOrderStage } from '#lib/engine/order'
 import { DEFAULT_STREAM_TIMEOUT_MS, PriorityMuxer, type Winner } from '#lib/engine/priority'
 import { HEADER_SIZE, encodeAfx, frameSize } from '#lib/engine/protocol'
 import { createSampler, type SampleMode, type Sampler } from '#lib/engine/sample'
-import { createLoopbackSink, createSerialWriter, type LoopbackSink, type SerialWriter } from '#lib/engine/serial'
+import { REFERENCE_STRIP_SHOW_MS, createLoopbackSink, createSerialWriter, type LoopbackSink, type SerialWriter } from '#lib/engine/serial'
 import { createSmoother, type Smoother } from '#lib/engine/smooth'
 import { createArrivalMeter, createValueMeter } from '#lib/engine/stats'
 import { NO_BORDER, allocLedColors, fillLedColors, type Border, type LedColors } from '#lib/engine/types'
@@ -316,9 +316,12 @@ async function connectSerial (): Promise<void> {
       portLabel = `${(info.usbVendorId ?? 0).toString(16).padStart(4, '0')}:${(info.usbProductId ?? 0).toString(16).padStart(4, '0')}`
       linkMode = 'port'
       if (lastError?.startsWith('seri port:')) lastError = undefined
+      // Pace to the UART, not to write() resolving. Loopback stays unpaced.
       writer = createSerialWriter(
         { write: (bytes) => w.write(bytes) },
         {
+          baudRate: BAUD_RATE,
+          minIntervalMs: REFERENCE_STRIP_SHOW_MS,
           onError: (error) => {
             if (gen !== serialGeneration) return
             void dropPort(error, gen)
@@ -806,7 +809,7 @@ function report (): void {
     link: {
       mode: linkMode,
       written: w.written,
-      dropped: w.dropped,
+      dropped: w.dropped + w.paced,
       errors: w.errors,
       accepted: l.accepted,
       rejected: l.rejected,

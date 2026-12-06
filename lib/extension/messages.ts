@@ -82,8 +82,10 @@ export type LinkMode = 'none' | 'loopback' | 'port'
  * - captureGaps: inter-arrival gaps in the frames the source delivered.
  * - pipelineDrops: frames that arrived while the previous one was still being
  *   processed (latest wins; the processing never queues).
- * - link.dropped: frames dropped because a serial write was still in flight
- *   (latest wins; the link never queues).
+ * - link.dropped: frames not written because a serial write was still in
+ *   flight, or because the wire-time / show() pace had not elapsed (latest
+ *   wins; the link never queues). The two causes stay separate on the writer
+ *   (`dropped` and `paced`) and are summed here.
  * - link.rejected: frames the loopback's reference parser refused - a framing
  *   bug, so healthy is exactly 0.
  *

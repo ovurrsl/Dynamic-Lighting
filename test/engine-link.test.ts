@@ -3,7 +3,7 @@ import test from 'node:test'
 
 import { REFERENCE_LAYOUT, ledCount } from '#lib/engine/layout'
 import { HEADER_SIZE, encodeAfx, encodeAwa, frameSize } from '#lib/engine/protocol'
-import { createLoopbackSink, createSerialWriter, type SerialSink } from '#lib/engine/serial'
+import { REFERENCE_STRIP_SHOW_MS, createLoopbackSink, createSerialWriter, serialWireTimeMs, type SerialSink } from '#lib/engine/serial'
 import { allocLinearGrid, createRgbaDecoder } from '#lib/engine/decode'
 import { createArrivalMeter, createValueMeter } from '#lib/engine/stats'
 import { allocLedColors, fillLedColors } from '#lib/engine/types'
@@ -62,11 +62,11 @@ test('a frame sent while another is in flight is dropped and counted, never queu
   for (let i = 0; i < 50; i++) assert.equal(writer.send(frame), false)
   // Fifty frames arrived during one slow write; the sink saw none of them.
   assert.equal(sink.calls.length, 1)
-  assert.deepEqual(writer.stats(), { written: 0, dropped: 50, errors: 0, bytes: 0, inFlight: true })
+  assert.deepEqual(writer.stats(), { written: 0, dropped: 50, paced: 0, errors: 0, bytes: 0, inFlight: true })
 
   ;(sink.pending[0] as Deferred).resolve()
   await settle()
-  assert.deepEqual(writer.stats(), { written: 1, dropped: 50, errors: 0, bytes: 3, inFlight: false })
+  assert.deepEqual(writer.stats(), { written: 1, dropped: 50, paced: 0, errors: 0, bytes: 3, inFlight: false })
 
   // The next frame goes straight through - and only the next one.
   assert.equal(writer.send(frame), true)
@@ -110,7 +110,7 @@ test('under sustained backpressure at most one write is ever outstanding and not
   }
   const s = writer.stats()
   assert.equal(accepted, sink.calls.length)
-  assert.equal(s.written + s.dropped + (s.inFlight ? 1 : 0), sends)
+  assert.equal(s.written + s.dropped + s.paced + (s.inFlight ? 1 : 0), sends)
   assert.equal(s.written, 300)
   assert.equal(s.dropped, 900)
 })
@@ -126,7 +126,7 @@ test('a failed write is counted, reported, and does not wedge the link', async (
   await settle()
   assert.equal(seen.length, 1)
   assert.equal((seen[0] as Error).message, 'device gone')
-  assert.deepEqual(writer.stats(), { written: 0, dropped: 0, errors: 1, bytes: 0, inFlight: false })
+  assert.deepEqual(writer.stats(), { written: 0, dropped: 0, paced: 0, errors: 1, bytes: 0, inFlight: false })
 
   assert.equal(writer.send(frame), true)
   ;(sink.pending[1] as Deferred).resolve()
@@ -195,6 +195,80 @@ test('the loopback sink accepts exactly what the reference parser accepts', asyn
   await writer.idle()
   assert.equal(sink.stats().rejected, 2)
   assert.equal(sink.stats().accepted, 11)
+})
+
+test('wire-time pacing drops a frame that arrives before the previous one can leave the UART', async () => {
+  let t = 1_000
+  const calls: number[] = []
+  const writer = createSerialWriter({
+    write () {
+      calls.push(1)
+      return Promise.resolve()
+    }
+  }, { baudRate: 921600, minIntervalMs: REFERENCE_STRIP_SHOW_MS, now: () => t })
+  const frame = new Uint8Array(657)
+  const gap = serialWireTimeMs(frame.length, 921600)
+
+  assert.ok(gap > REFERENCE_STRIP_SHOW_MS)
+  assert.equal(writer.send(frame), true)
+  await settle()
+  assert.equal(writer.stats().inFlight, false)
+
+  t += gap - 0.05
+  assert.equal(writer.send(frame), false)
+  assert.equal(writer.stats().paced, 1)
+  assert.equal(writer.stats().dropped, 0)
+  assert.equal(calls.length, 1)
+
+  t += 0.05
+  assert.equal(writer.send(frame), true)
+  await settle()
+  assert.equal(writer.stats().paced, 1)
+  assert.equal(writer.stats().written, 2)
+})
+
+test('the show() floor paces a short frame whose wire time is under the latch', async () => {
+  let t = 0
+  const writer = createSerialWriter({
+    write () { return Promise.resolve() }
+  }, { baudRate: 921600, minIntervalMs: REFERENCE_STRIP_SHOW_MS, now: () => t })
+  const frame = new Uint8Array(15)
+  assert.ok(serialWireTimeMs(frame.length, 921600) < REFERENCE_STRIP_SHOW_MS)
+
+  assert.equal(writer.send(frame), true)
+  await settle()
+  t = REFERENCE_STRIP_SHOW_MS - 0.01
+  assert.equal(writer.send(frame), false)
+  assert.equal(writer.stats().paced, 1)
+  t = REFERENCE_STRIP_SHOW_MS
+  assert.equal(writer.send(frame), true)
+})
+
+test('an in-flight write is a drop, not a pace, even when the wire gap has elapsed', async () => {
+  let t = 0
+  const sink = slowSink()
+  const writer = createSerialWriter(sink, { baudRate: 921600, minIntervalMs: 4, now: () => t })
+  const frame = new Uint8Array(657)
+  assert.equal(writer.send(frame), true)
+  t += 50
+  assert.equal(writer.send(frame), false)
+  assert.equal(writer.stats().dropped, 1)
+  assert.equal(writer.stats().paced, 0)
+  ;(sink.pending[0] as Deferred).resolve()
+  await settle()
+})
+
+test('a backwards clock jump does not pace for the rest of the session', async () => {
+  let t = 100_000
+  const writer = createSerialWriter({
+    write () { return Promise.resolve() }
+  }, { minIntervalMs: 4, now: () => t })
+  assert.equal(writer.send(new Uint8Array([1])), true)
+  await settle()
+  t = 0
+  assert.equal(writer.send(new Uint8Array([1])), true)
+  assert.equal(writer.stats().paced, 0)
+  assert.equal(writer.stats().dropped, 0)
 })
 
 test('the loopback sink can simulate link latency with an injected wait', async () => {

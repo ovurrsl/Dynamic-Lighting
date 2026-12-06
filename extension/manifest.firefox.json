@@ -1,0 +1,29 @@
+{
+  "manifest_version": 3,
+  "name": "AmbiFlux",
+  "version": "0.1.0",
+  "description": "Ekranı takip eden ambilight. Arayüz yok; kontrol web uygulamasındadır.",
+  "background": {
+    "scripts": ["background.js"]
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://amazing-honeydew-lapwing-20.hostingersite.com/*",
+        "https://ambiflux-revor.vercel.app/*",
+        "https://ambiflux.vercel.app/*",
+        "http://localhost:3000/*",
+        "http://127.0.0.1:3000/*"
+      ],
+      "js": ["bridge.js"],
+      "run_at": "document_start"
+    }
+  ],
+  "permissions": ["storage"],
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "ambiflux@ambiflux.local",
+      "strict_min_version": "128.0"
+    }
+  }
+}

@@ -6,8 +6,8 @@ import { isMessage, type EngineState, type EngineStats, type Message, type Solid
 
 /**
  * The service worker. It owns the offscreen document's lifecycle and the
- * desktop-capture picker (which needs a persistent context + targetTab so a
- * popup closing on focus loss never aborts capture start). No sampling or
+ * desktop-capture picker. The page click is the user gesture; there is no
+ * popup. No sampling or
  * serial here - MV3 service workers have no DOM, no media APIs, and are killed
  * after ~30 s of idleness.
  */
@@ -231,60 +231,14 @@ async function startWithConfig (streamId: string, providedConfig?: EngineConfig)
   } satisfies Message)
 }
 
-async function waitForTabReady (tabId: number, timeoutMs = 2000): Promise<chrome.tabs.Tab> {
-  const current = await chrome.tabs.get(tabId)
-  if (current.status === 'complete' && current.url !== undefined && current.url.length > 0) {
-    return current
-  }
-  return new Promise((resolve) => {
-    let done = false
-    const finish = (tab: chrome.tabs.Tab) => {
-      if (done) return
-      done = true
-      clearTimeout(timer)
-      chrome.tabs.onUpdated.removeListener(onUpdated)
-      resolve(tab)
-    }
-    const onUpdated = (updatedId: number, info: { status?: string }, tab: chrome.tabs.Tab) => {
-      if (updatedId === tabId && info.status === 'complete') {
-        finish(tab)
-      }
-    }
-    const timer = setTimeout(() => {
-      void chrome.tabs.get(tabId).then(finish, () => finish(current))
-    }, timeoutMs)
-    chrome.tabs.onUpdated.addListener(onUpdated)
-  })
-}
-
 /**
- * Finds or creates an extension-owned tab (`popup.html?tab=1`) so
- * `chooseDesktopMedia` binds the returned `streamId` to the extension's
- * origin (`chrome-extension://<id>`) rather than an external web page.
+ * No extension tab. Omitting the target tab makes the stream id usable by the
+ * offscreen document. The click that asked for this lives on the web page.
  */
-async function ensureExtensionTab (): Promise<chrome.tabs.Tab> {
-  const url = chrome.runtime.getURL('popup.html?tab=1')
-  const existing = await chrome.tabs.query({ url })
-  const existingTab = existing.find((t) => t.id !== undefined)
-  if (existingTab?.id !== undefined) {
-    await chrome.tabs.update(existingTab.id, { active: true })
-    if (existingTab.windowId !== undefined) {
-      await chrome.windows.update(existingTab.windowId, { focused: true }).catch(() => {})
-    }
-    return waitForTabReady(existingTab.id)
-  }
-  const created = await chrome.tabs.create({ url, active: true })
-  if (created.windowId !== undefined) {
-    await chrome.windows.update(created.windowId, { focused: true }).catch(() => {})
-  }
-  if (created.id === undefined) return created
-  return waitForTabReady(created.id)
-}
-
-function chooseMedia (targetTab: chrome.tabs.Tab): Promise<string> {
+function chooseMedia (): Promise<string> {
   return new Promise((resolve, reject) => {
     try {
-      chrome.desktopCapture.chooseDesktopMedia(['screen', 'window', 'tab'], targetTab, (streamId) => {
+      chrome.desktopCapture.chooseDesktopMedia(['screen', 'window', 'tab'], (streamId) => {
         const err = chrome.runtime.lastError
         if (err !== undefined && err !== null) {
           reject(new Error(err.message ?? 'chooseDesktopMedia failed'))
@@ -304,14 +258,8 @@ async function pickAndStart (): Promise<unknown> {
   }
   picking = true
   try {
-    const extTab = await ensureExtensionTab()
-    if (extTab.id === undefined) {
-      return { error: 'Ekran seçimi için uzantı sekmesi açılamadı.' }
-    }
-    const streamId = await chooseMedia(extTab)
-    if (!streamId) {
-      return { cancelled: true }
-    }
+    const streamId = await chooseMedia()
+    if (!streamId) return { cancelled: true }
     return await startWithConfig(streamId)
   } finally {
     picking = false
@@ -544,7 +492,7 @@ function handle (
   }
 }
 
-// Internal traffic: popup, setup tab, and offscreen document.
+// Internal traffic: the offscreen document. There is no popup.
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (sender.id !== undefined && sender.id !== chrome.runtime.id) return false
   return handle(message, sender, sendResponse, false)

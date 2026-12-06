@@ -47,13 +47,44 @@ function runtime (): ExternalRuntime | null {
   return rt !== undefined && typeof rt.sendMessage === 'function' ? rt as ExternalRuntime : null
 }
 
+/**
+ * Firefox does not expose `externally_connectable` to the page. The content
+ * script bridge answers this postMessage. Chrome and Edge keep sendMessage.
+ */
+function sendViaFirefoxBridge (message: Message, timeoutMs: number): Promise<unknown> {
+  if (typeof window === 'undefined') return Promise.reject(new Error('no-runtime'))
+  return new Promise((resolve, reject) => {
+    const id = `${Date.now()}-${Math.random().toString(16).slice(2)}`
+    const timer = setTimeout(() => {
+      window.removeEventListener('message', onMessage)
+      reject(new Error('eklenti yanıt vermedi (zaman aşımı)'))
+    }, timeoutMs)
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== window || event.origin !== window.location.origin) return
+      const data = event.data as { source?: string, id?: string, reply?: unknown, error?: string }
+      if (data?.source !== 'ambiflux-ext' || data.id !== id) return
+      clearTimeout(timer)
+      window.removeEventListener('message', onMessage)
+      if (data.error !== undefined) reject(new Error(data.error))
+      else resolve(data.reply)
+    }
+    window.addEventListener('message', onMessage)
+    window.postMessage({ source: 'ambiflux-page', id, message }, window.location.origin)
+  })
+}
+
 const EXTENSION_TIMEOUT_MS = 3000
 const PICK_TIMEOUT_MS = 60_000
 
 /** Sends one message and resolves with the reply, or rejects with the runtime's error or timeout. */
 function send (message: Message, timeoutMs = EXTENSION_TIMEOUT_MS): Promise<unknown> {
   const rt = runtime()
-  if (rt === null) return Promise.reject(new Error('no-runtime'))
+  if (rt === null) {
+    if (typeof window !== 'undefined' && typeof window.postMessage === 'function') {
+      return sendViaFirefoxBridge(message, timeoutMs)
+    }
+    return Promise.reject(new Error('no-runtime'))
+  }
   return new Promise((resolve, reject) => {
     let settled = false
     const timer = setTimeout(() => {
@@ -93,7 +124,9 @@ function isStatusReply (value: unknown): value is Extract<Message, { type: 'ambi
 }
 
 export async function probeExtension (): Promise<ExtensionProbe> {
-  if (runtime() === null) return { available: false, reason: 'no-runtime' }
+  if (runtime() === null && (typeof window === 'undefined' || typeof window.postMessage !== 'function')) {
+    return { available: false, reason: 'no-runtime' }
+  }
   try {
     const reply = await send({ type: 'ambiflux/ping', target: 'sw' })
     if (!isPong(reply)) return { available: false, reason: 'not-installed', detail: 'unexpected reply' }

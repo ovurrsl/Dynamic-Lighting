@@ -11,25 +11,26 @@ color: purple
 
 # Extension
 
-Chrome MV3 extension. Source is `extension/`; the unpacked build is `extension/dist` and is gitignored.
+UI-less MV3 extension. Source is `extension/`. The build writes three trees, all gitignored: `extension/dist/chrome`, `extension/dist/edge`, `extension/dist/firefox`. There is no popup, options page, side panel, or native host.
 
 ## Commands
 
 ```bash
 npm run typecheck:extension   # extension/tsconfig, DOM + chrome + Web Serial types
-npm run build:extension       # esbuild → extension/dist
+npm run build:extension       # esbuild → extension/dist/{chrome,edge,firefox}
 ```
 
-Load `extension/dist` as an unpacked extension. The manifest `key` keeps the id stable (`data/extension.ts`). Do not regenerate that key.
+Load the matching `extension/dist/<browser>` unpacked. The Chromium manifest `key` keeps the id stable (`data/extension.ts`). Do not regenerate that key.
 
 ## How it is split
 
-- `extension/src/sw.ts` — service worker. No DOM, no media, and Chrome may kill it. Do not capture the screen here.
-- Offscreen document — capture, the engine, and the serial writer live here so a background tab cannot throttle them.
-- Popup — the user gesture for choosing a screen and for pairing a serial port. After pairing, the offscreen document calls `getPorts()`.
+- `extension/src/sw.ts` — Chrome and Edge service worker. No DOM. Do not capture the screen here.
+- Offscreen document — Chromium only. Capture, the engine, and the serial writer live here.
+- `extension/src/firefox-background.ts` and `firefox-bridge.ts` — Firefox event page and content-script bridge. No offscreen and no desktopCapture; capture stays on the page. TODO(roadmap) marks that gap.
+- `extension/src/api.ts` — `browser` or `chrome`.
 - `lib/extension/messages.ts` — the message contract shared with the panel.
-- `lib/extension-client.ts` — the panel's side of that contract.
-- `lib/browser-capture.ts` and `lib/web-serial.ts` — the in-page path used when the extension is absent.
+- `lib/extension-client.ts` — the panel's side. Chrome and Edge use `sendMessage`. Firefox uses `window.postMessage`.
+- `lib/browser-capture.ts` and `lib/web-serial.ts` — the in-page path, which is the primary one. The extension is the last resort.
 
 ## Constraints to keep in the UI
 

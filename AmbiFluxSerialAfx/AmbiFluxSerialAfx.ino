@@ -63,10 +63,14 @@ static uint8_t rxBuf[LED_COUNT * 6];
 static uint8_t hdr[6];
 static uint8_t hdrPos = 0;
 
-// Üç 8-bit RGB tamponu. Yalnızca okuyucu `fillIdx`'e yazar; loop() yalnız
-// `showingIdx`'i strip'e basar. İndeksler pixMux altında değişir.
-static uint8_t pix[3][LED_COUNT * 3];
+// Üç 16-bit RGB tamponu. Okuyucu yalnız doldurur; dither show anında,
+// gerçekten basılan karede çalışır (düşen bekleyen kare residual harcamaz).
+// 65535 / 255 = 257. lib/engine/dither.ts stepTemporalDither16 ile aynıdır.
+#define DITHER16_STEP 257
+static uint16_t pix16[3][LED_COUNT * 3];
 static uint16_t pixCount[3];
+static int32_t ditherAcc[LED_COUNT * 3];
+static uint8_t shown[LED_COUNT * 3];
 static int fillIdx = 0;
 static int pendingIdx = -1;
 static int showingIdx = -1;
@@ -93,9 +97,20 @@ static uint8_t fletcherPos = 0;
 static uint8_t expectedTrailer[3];
 static uint8_t trailerPos = 0;
 
-static uint8_t quantizeChannel(uint16_t lin16) {
-  uint32_t rounded = (uint32_t)lin16 + 128U;
-  return rounded > 65535U ? 255 : (uint8_t)(rounded >> 8);
+// Host 16-bit gönderir. Burada 8-bite yuvarlamak ara tonu siler; residual
+// zaman ortalamasını 16-bit hedefe kilitler. Tam kat (k * 257) sabit kalır.
+static uint8_t stepDither16(uint16_t index, uint16_t lin16) {
+  int32_t acc = ditherAcc[index] + (int32_t)lin16;
+  int32_t out = acc >= 0
+    ? (acc + 128) / DITHER16_STEP
+    : -(((-acc) + 128) / DITHER16_STEP);
+  if (out < 0) out = 0;
+  else if (out > 255) out = 255;
+  acc -= out * DITHER16_STEP;
+  if (acc > 256) acc = 256;
+  else if (acc < -256) acc = -256;
+  ditherAcc[index] = acc;
+  return (uint8_t)out;
 }
 
 static void publishFilled(uint16_t count) {
@@ -121,15 +136,12 @@ static void publishFilled(uint16_t count) {
 static void commitFrame() {
   const uint16_t count = frameLeds;
   const int dstIdx = fillIdx;
-  uint8_t *dst = pix[dstIdx];
+  uint16_t *dst = pix16[dstIdx];
   for (uint16_t i = 0; i < count; i++) {
     const uint16_t off = i * 6;
-    const uint16_t c0 = ((uint16_t)rxBuf[off] << 8) | rxBuf[off + 1];
-    const uint16_t c1 = ((uint16_t)rxBuf[off + 2] << 8) | rxBuf[off + 3];
-    const uint16_t c2 = ((uint16_t)rxBuf[off + 4] << 8) | rxBuf[off + 5];
-    dst[i * 3] = quantizeChannel(c0);
-    dst[i * 3 + 1] = quantizeChannel(c1);
-    dst[i * 3 + 2] = quantizeChannel(c2);
+    dst[i * 3] = ((uint16_t)rxBuf[off] << 8) | rxBuf[off + 1];
+    dst[i * 3 + 1] = ((uint16_t)rxBuf[off + 2] << 8) | rxBuf[off + 3];
+    dst[i * 3 + 2] = ((uint16_t)rxBuf[off + 4] << 8) | rxBuf[off + 5];
   }
   publishFilled(count);
 }
@@ -242,12 +254,25 @@ static void releaseShowing() {
 
 static void presentFrame(int idx) {
   const uint16_t count = pixCount[idx];
-  const uint8_t *src = pix[idx];
+  const uint16_t *src = pix16[idx];
   uint32_t totalMa = 0;
 
   for (uint16_t i = 0; i < count; i++) {
     const uint16_t off = i * 3;
-    totalMa += ((uint32_t)src[off] + src[off + 1] + src[off + 2]) * LED_FULL_WHITE_MA / (3UL * 255UL);
+    shown[off] = stepDither16(off, src[off]);
+    shown[off + 1] = stepDither16(off + 1, src[off + 1]);
+    shown[off + 2] = stepDither16(off + 2, src[off + 2]);
+    totalMa += ((uint32_t)shown[off] + shown[off + 1] + shown[off + 2]) * LED_FULL_WHITE_MA / (3UL * 255UL);
+  }
+
+  for (uint16_t i = count; i < LED_COUNT; i++) {
+    const uint16_t off = i * 3;
+    shown[off] = 0;
+    shown[off + 1] = 0;
+    shown[off + 2] = 0;
+    ditherAcc[off] = 0;
+    ditherAcc[off + 1] = 0;
+    ditherAcc[off + 2] = 0;
   }
 
   uint32_t scale255 = 255U;
@@ -255,16 +280,12 @@ static void presentFrame(int idx) {
     scale255 = ((uint32_t)POWER_BUDGET_MA * 255UL) / totalMa;
   }
 
-  for (uint16_t i = 0; i < count; i++) {
+  for (uint16_t i = 0; i < LED_COUNT; i++) {
     const uint16_t off = i * 3;
-    const uint8_t r = (uint8_t)(((uint32_t)src[off] * scale255) / 255UL);
-    const uint8_t g = (uint8_t)(((uint32_t)src[off + 1] * scale255) / 255UL);
-    const uint8_t b = (uint8_t)(((uint32_t)src[off + 2] * scale255) / 255UL);
+    const uint8_t r = (uint8_t)(((uint32_t)shown[off] * scale255) / 255UL);
+    const uint8_t g = (uint8_t)(((uint32_t)shown[off + 1] * scale255) / 255UL);
+    const uint8_t b = (uint8_t)(((uint32_t)shown[off + 2] * scale255) / 255UL);
     strip.setPixelColor(i, r, g, b);
-  }
-
-  for (uint16_t i = count; i < LED_COUNT; i++) {
-    strip.setPixelColor(i, 0, 0, 0);
   }
 
   strip.show();

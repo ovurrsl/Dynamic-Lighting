@@ -1047,7 +1047,7 @@ export function LayoutCard ({
                       <Switch.Control>
                         <Switch.Thumb />
                       </Switch.Control>
-                      Zamansal dither (8-bit şeritler için)
+                      Zamansal dither (16-bit, firmware)
                     </Switch.Content>
                   </Switch>
                 </div>

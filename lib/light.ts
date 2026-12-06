@@ -67,6 +67,24 @@ export function encodeLinear16 (colors: Float32Array, out?: Uint8Array): Uint8Ar
  * Linear floats -> 8-bit linear bytes, for the Adalight/AWA compatibility path.
  * Plain rounding here; temporal dithering, when wanted, is a separate stage.
  */
+/**
+ * 16-bit codes that sit on exact 8-bit steps (`round(v * 255) * 257`).
+ *
+ * The firmware still runs {@link stepTemporalDither16}, but an exact step has
+ * no fraction, so the strip code does not flicker. This is what
+ * `smoothing.dither: false` sends.
+ */
+export function encodeLinear16Snapped8 (colors: Float32Array, out?: Uint8Array): Uint8Array {
+  const bytes = out ?? new Uint8Array(colors.length * 2)
+  for (let i = 0; i < colors.length; i++) {
+    const q = Math.round(clamp01(colors[i] ?? 0) * 255)
+    const v = q * 257
+    bytes[i * 2] = v >> 8
+    bytes[i * 2 + 1] = v & 0xff
+  }
+  return bytes
+}
+
 export function encodeLinear8 (colors: Float32Array, out?: Uint8Array): Uint8Array {
   const bytes = out ?? new Uint8Array(colors.length)
   for (let i = 0; i < colors.length; i++) {

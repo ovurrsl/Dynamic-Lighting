@@ -451,8 +451,10 @@ wind-up yok.
 
 **Bu bizim için önemli bir karar noktası.** Planımızda dither firmware'de
 (sigma-delta). Hyperion host'ta yapıyor. İkisi birbirini dışlamıyor ama **ikisi
-birden yapılırsa çift dither olur.** Karar: firmware 16-bit alıyorsa dither
-orada; 8-bit `Afx`/AWA yolunda host tarafında.
+birden yapılırsa çift dither olur.** Karar: `Afx` 16-bit değeri firmware
+`stepDither16` ile 8-bite indirir (`lib/engine/dither.ts` içindeki
+`stepTemporalDither16` ile aynı hesap). Host bu yolda dither etmez; dither
+kapalıyken değeri `k * 257` tam adımına oturtur, firmware residual'ı sıfır kalır.
 
 Decay modunda iki **bağımsız saat** var: ortalama `interpolationRate`'te yeniden
 hesaplanıyor, kare `updateFrequency`'de gönderiliyor. Dither açıkken kuantalama

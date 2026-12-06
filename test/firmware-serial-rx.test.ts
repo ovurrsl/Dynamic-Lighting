@@ -47,10 +47,14 @@ test('setRxBufferSize runs before Serial.begin, and show() is not on the reader 
   assert.ok(arm >= 0 && begin > arm, 'RX buffer must be armed before begin()')
   assert.match(setupBody, /setRxBufferSize\(RX_BUFFER_SIZE\)/)
   assert.match(ino, /xTaskCreatePinnedToCore\(\s*readerTask/)
-  assert.match(ino, /pix\[3\]\[LED_COUNT \* 3\]/)
+  assert.match(ino, /pix16\[3\]\[LED_COUNT \* 3\]/)
   assert.doesNotMatch(readerBody, /strip\.show\s*\(/)
   assert.match(presentBody, /strip\.show\s*\(/)
   assert.match(readerBody, /Serial\.read\s*\(/)
+  assert.match(presentBody, /stepDither16\s*\(/)
+  assert.doesNotMatch(readerBody, /stepDither16\s*\(/)
+  assert.equal(defineNumber('DITHER16_STEP'), 257)
+  assert.doesNotMatch(ino, /quantizeChannel/)
 })
 
 test('a full frame takes longer on the wire than the reference strip spends in show()', () => {

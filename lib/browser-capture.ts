@@ -2,14 +2,13 @@ import { createAdjustment, type Adjustment } from '#lib/engine/adjust'
 import { createBorderDetector, type BorderDetector } from '#lib/engine/border'
 import { resolveLayout, type BorderConfig, type EngineConfig } from '#lib/engine/config'
 import { allocLinearGrid, createRgbaDecoder } from '#lib/engine/decode'
-import { LEVELS_16BIT, createDither, type Dither } from '#lib/engine/dither'
+import { clamp01, encodeLinear16, encodeLinear16Snapped8, linearToSrgb } from '#lib/light'
 import { createColorOrder, type ColorOrderStage } from '#lib/engine/order'
 import { HEADER_SIZE, encodeAfx, frameSize } from '#lib/engine/protocol'
 import { createSampler, type SampleMode, type Sampler } from '#lib/engine/sample'
 import { createSmoother, type Smoother } from '#lib/engine/smooth'
 import { createArrivalMeter } from '#lib/engine/stats'
 import { NO_BORDER, allocLedColors, fillLedColors, type Border, type LedColors, type LedRect } from '#lib/engine/types'
-import { clamp01, encodeLinear16, linearToSrgb } from '#lib/light'
 
 export const CAPTURE_GRID_W = 128
 export const CAPTURE_GRID_H = 72
@@ -63,8 +62,8 @@ interface PipelineStages {
   adjustment: Adjustment
   order: ColorOrderStage
   smoother: Smoother
-  dither: Dither | null
-  ditherCodes: Uint16Array | null
+  /** False snaps the wire to exact 8-bit steps so the firmware dither stays still. */
+  dither16: boolean
   captureColors: LedColors
   target: LedColors
   scratchOut: LedColors
@@ -119,7 +118,6 @@ function buildStages (config: EngineConfig, clock: () => number): PipelineStages
   const layout = resolveLayout(config)
   const leds = layout.length
   const wire = new Uint8Array(frameSize('Afx', leds))
-  const ditherEnabled = config.smoothing?.dither === true
   return {
     config,
     layout,
@@ -132,8 +130,7 @@ function buildStages (config: EngineConfig, clock: () => number): PipelineStages
       ...(config.colorOrder.overrides === undefined ? {} : { overrides: config.colorOrder.overrides })
     }),
     smoother: buildSmoother(config, leds, clock),
-    dither: ditherEnabled ? createDither(leds, LEVELS_16BIT) : null,
-    ditherCodes: ditherEnabled ? new Uint16Array(leds * 3) : null,
+    dither16: config.smoothing?.dither !== false,
     captureColors: allocLedColors(leds),
     target: allocLedColors(leds),
     scratchOut: allocLedColors(leds),
@@ -151,14 +148,6 @@ function zeroBlacklisted (colors: LedColors, layout: readonly LedRect[]): void {
       colors[off + 1] = 0
       colors[off + 2] = 0
     }
-  }
-}
-
-function encodeUint16Be (codes: Uint16Array, out: Uint8Array): void {
-  for (let i = 0; i < codes.length; i++) {
-    const v = codes[i] ?? 0
-    out[i * 2] = v >> 8
-    out[i * 2 + 1] = v & 0xff
   }
 }
 
@@ -207,12 +196,8 @@ export function createBrowserCapturePipeline (
 
   const encodeColorsToWire = (s: PipelineStages, colors: LedColors): Uint8Array => {
     s.order.apply(colors)
-    if (s.dither !== null && s.ditherCodes !== null) {
-      s.dither.apply(colors, s.ditherCodes)
-      encodeUint16Be(s.ditherCodes, s.wirePayload)
-    } else {
-      encodeLinear16(colors, s.wirePayload)
-    }
+    if (s.dither16) encodeLinear16(colors, s.wirePayload)
+    else encodeLinear16Snapped8(colors, s.wirePayload)
     encodeAfx(s.wirePayload, s.wire)
     return s.wire.slice()
   }
@@ -303,7 +288,6 @@ export function createBrowserCapturePipeline (
       enabled = on
       if (!on) {
         stages.smoother.reset()
-        stages.dither?.reset()
       } else if (solidLinear === null && hasCaptureFrame) {
         pushCaptureTarget(clock())
       }

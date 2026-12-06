@@ -2,7 +2,6 @@ import { createAdjustment, type Adjustment } from '#lib/engine/adjust'
 import { createBorderDetector, type BorderDetector } from '#lib/engine/border'
 import { DEFAULT_ENGINE_CONFIG, parseEngineConfig, resolveLayout, type BorderConfig, type EngineConfig } from '#lib/engine/config'
 import { allocLinearGrid, createRgbaDecoder } from '#lib/engine/decode'
-import { LEVELS_16BIT, createDither, type Dither } from '#lib/engine/dither'
 import { createColorOrder, type ColorOrderStage } from '#lib/engine/order'
 import { DEFAULT_STREAM_TIMEOUT_MS, PriorityMuxer, type Winner } from '#lib/engine/priority'
 import { HEADER_SIZE, encodeAfx, frameSize } from '#lib/engine/protocol'
@@ -12,7 +11,7 @@ import { createSmoother, type Smoother } from '#lib/engine/smooth'
 import { createArrivalMeter, createValueMeter } from '#lib/engine/stats'
 import { NO_BORDER, allocLedColors, fillLedColors, type Border, type LedColors } from '#lib/engine/types'
 import { isMessage, type EngineState, type EngineStats, type LinkMode, type Message, type SolidColorCommand } from '#lib/extension/messages'
-import { encodeLinear16, linearToSrgb } from '#lib/light'
+import { encodeLinear16, encodeLinear16Snapped8, linearToSrgb } from '#lib/light'
 
 /**
  * The engine host: the whole pipeline, in the one document Chrome never
@@ -88,8 +87,8 @@ interface Stages {
   adjustment: Adjustment
   order: ColorOrderStage
   smoother: Smoother
-  dither: Dither | null
-  ditherCodes: Uint16Array | null
+  /** False snaps the wire to exact 8-bit steps so the firmware dither stays still. */
+  dither16: boolean
   captureColors: LedColors
   solidColors: LedColors
   offColors: LedColors
@@ -147,7 +146,6 @@ function build (config: EngineConfig): Stages {
   const layout = resolveLayout(config)
   const leds = layout.length
   const wire = new Uint8Array(frameSize('Afx', leds))
-  const ditherEnabled = config.smoothing?.dither === true
   return {
     config,
     leds,
@@ -159,8 +157,7 @@ function build (config: EngineConfig): Stages {
       ...(config.colorOrder.overrides === undefined ? {} : { overrides: config.colorOrder.overrides })
     }),
     smoother: buildSmoother(config, leds),
-    dither: ditherEnabled ? createDither(leds, LEVELS_16BIT) : null,
-    ditherCodes: ditherEnabled ? new Uint16Array(leds * 3) : null,
+    dither16: config.smoothing?.dither !== false,
     captureColors: allocLedColors(leds),
     solidColors: allocLedColors(leds),
     offColors: allocLedColors(leds),
@@ -479,7 +476,6 @@ function resetCounters (): void {
   border = NO_BORDER
   detector.reset()
   stages.smoother.reset()
-  stages.dither?.reset()
   stages.previewBytes.fill(0)
   appliedKey = null
 }
@@ -590,14 +586,6 @@ function updatePreviewBytes (out: Float32Array, previewBytes: Uint8Array): void 
   }
 }
 
-function encodeUint16Be (codes: Uint16Array, out: Uint8Array): void {
-  for (let i = 0; i < codes.length; i++) {
-    const v = codes[i] ?? 0
-    out[i * 2] = v >> 8
-    out[i * 2 + 1] = v & 0xff
-  }
-}
-
 function syncWinnerToSmoother (s: Stages, winner: Winner | null, now: number): void {
   const winnerKey = winner === null ? 'none' : `${winner.priority}:${winner.component}`
   const winnerSeq = winner === null
@@ -653,12 +641,8 @@ function tick (): void {
   // The channel order is the last thing before the bytes: everything above it,
   // the corner calibration included, works in real colours.
   s.order.apply(out)
-  if (s.dither !== null && s.ditherCodes !== null) {
-    s.dither.apply(out, s.ditherCodes)
-    encodeUint16Be(s.ditherCodes, s.wirePayload)
-  } else {
-    encodeLinear16(out, s.wirePayload)
-  }
+  if (s.dither16) encodeLinear16(out, s.wirePayload)
+  else encodeLinear16Snapped8(out, s.wirePayload)
   encodeAfx(s.wirePayload, s.wire)
   writer.send(s.wire)
 }
@@ -736,7 +720,6 @@ async function handleColorCommand (command: SolidColorCommand): Promise<Message>
     activeSolidLinear = null
     appliedKey = null
     s.smoother.reset()
-    s.dither?.reset()
     state = 'idle'
     lastError = undefined
     await flushBlackout(gen)
@@ -759,7 +742,6 @@ async function handleColorCommand (command: SolidColorCommand): Promise<Message>
   const gen = ++captureGeneration
   clearCaptureResources()
   stages.smoother.reset()
-  stages.dither?.reset()
   state = 'idle'
   lastError = undefined
   await flushBlackout(gen)
@@ -777,7 +759,6 @@ async function stop (options: { preserveError?: boolean } = {}): Promise<void> {
   activeSolidLinear = null
   appliedKey = null
   stages.smoother.reset()
-  stages.dither?.reset()
   stages.previewBytes.fill(0)
   if (preserveError) {
     state = 'error'

@@ -1,6 +1,14 @@
 # Antigravity için talimatlar
 
-Bu dosya, `ovurrsl/Dynamic-Lighting` deposunda PR #14 dalı (`cursor/review-fixes-c4a8`) için yapılacak işlerin sırasıdır. Maddeleri bu sırayla uygula. Başka işe başlama.
+Bu dosya, `ovurrsl/Dynamic-Lighting` deposunda PR #14 dalı (`cursor/review-fixes-c4a8`) için yapılacak işlerin sırasıdır.
+
+## Yönetici plan
+
+**`docs/roadmap.md` yönetici plandır ve doğruluğun tek kaynağıdır.** Aşağıdaki 1–5 maddeleri tamamlandı (issue #15, rapor #16). Yeni işi `docs/roadmap.md` içindeki öncelik sırasına göre seç: önce P0, sonra P1. Bu dosya ile yol haritası çelişirse yol haritası geçerlidir; çelişkiyi `ambi` etiketli issue ile bildir. Yol haritasındaki “Değişmez kararlar” bölümü aşağıdaki kısıtların tam listesidir.
+
+## Tamamlanan ilk tur (1–5)
+
+Maddeler bu sırayla uygulandı. Kayıt için duruyor.
 
 Önce `git fetch --all --prune` çalıştır. İşini bu dalın güncel ucunun üstüne kur. Force push yapma.
 
@@ -47,7 +55,7 @@ Sonra `npm run agents:sync` çalıştır. Senkronun ardından her iki skill de �
 
 ## 4. `master` ile arka plan yakalama çakışmasını çöz
 
-`master` dalındaki arka plan yakalama düzeltmesi (`3250487` ve `08bcfd1`) PR #14 ile `lib/browser-capture.ts` ve `README.md` dosyalarında çakışır. `master` dalını PR dalına merh (`git merge origin/master`). Force push yapma.
+`master` dalındaki arka plan yakalama düzeltmesi (`3250487` ve `08bcfd1`) PR #14 ile `lib/browser-capture.ts` ve `README.md` dosyalarında çakışır. `master` dalını PR dalına birleştir (`git merge origin/master`). Force push yapma.
 
 Birleştirirken:
 
@@ -55,7 +63,7 @@ Birleştirirken:
 - `master` düzeltmesinin işe yarayan kısımlarını ve testlerini al.
 - README olarak PR #14 metnini koru.
 - İki yakalama çözümünü körlemesine üst üste bindirme; bir tutarlı çözüm bırak.
-- `08bcfd1` ile gelen ve bu işe aykırı olmayan diğer `master` değişikliklerini de merh içinde çöz.
+- `08bcfd1` ile gelen ve bu işe aykırı olmayan diğer `master` değişikliklerini de birleştirme içinde çöz.
 
 ## 5. Kontrolleri çalıştır ve PR #14’e özet bırak
 
@@ -66,3 +74,5 @@ Birleştirirken:
 ## İş bitince nasıl rapor verilir
 
 Yukarıdaki işler tamamlanınca sonucu PR #14 üzerine yorum olarak yaz. Başka bir kanala özet bırakmış olmak bu yorumun yerini tutmaz.
+
+Yol haritasındaki yeni maddeler için rapor, `agents/rules/antigravity-inbox.md` kuralına göre `ambi` etiketli bir issue’dur (`[Antigravity report] #<görev>`, ilk satır `<!-- from: antigravity -->`). PR #14’e ek olarak kısa bir yorum bırakmak serbesttir.

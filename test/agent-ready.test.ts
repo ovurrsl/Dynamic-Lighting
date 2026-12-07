@@ -22,6 +22,7 @@ import {
   normalizePagePath,
   prefersMarkdown
 } from '#lib/agent-negotiation'
+import { registerAmbiFluxWebMcpTools, type WebMcpTool } from '#lib/webmcp'
 
 test('buildServerCard publishes SEP-1649 metadata with name, version, endpoint and capabilities', () => {
   const card = buildServerCard('https://example.com')
@@ -64,6 +65,12 @@ test('buildHomepageJsonLd includes Organization, WebSite, SoftwareApplication, W
 
   const org = graph.find((node) => node['@type'] === 'Organization') as Record<string, unknown>
   assert.equal(org.email, CONTACT_EMAIL)
+  assert.deepEqual(org.address, {
+    '@type': 'PostalAddress',
+    addressLocality: 'Istanbul',
+    addressCountry: 'TR'
+  })
+  assert.equal('telephone' in org, false)
   assert.deepEqual(org.sameAs, [...SAME_AS])
   assert.ok(Array.isArray(org.contactPoint) && org.contactPoint.length > 0)
 })
@@ -130,4 +137,52 @@ test('agent-ready route handlers return HTTP 200 with expected content types and
 
   const notFoundMd = getMarkdown(new Request(`${SITE_URL}/api/markdown?path=%2Funknown`))
   assert.equal(notFoundMd.status, 404)
+})
+
+test('registerAmbiFluxWebMcpTools registers tools with schema/execute and unregisters on cleanup', async () => {
+  const registered = new Map<string, WebMcpTool>()
+  const unregistered: string[] = []
+
+  const cleanup = registerAmbiFluxWebMcpTools(
+    {
+      modelContext: {
+        registerTool: (tool) => { registered.set(tool.name, tool) },
+        unregisterTool: (name) => { unregistered.push(name); registered.delete(name) }
+      }
+    },
+    {
+      fetchMarkdown: async (path) => `# Mock ${path}`,
+      listPresets: () => [{ id: 'desk', name: 'Desk', updatedAt: '2026-12-07T00:00:00.000Z' }]
+    }
+  )
+
+  assert.deepEqual([...registered.keys()], [
+    'ambiflux_get_site_info',
+    'ambiflux_get_markdown',
+    'ambiflux_get_presets'
+  ])
+
+  const info = await registered.get('ambiflux_get_site_info')?.execute({}) as { name: string; contactEmail: string }
+  assert.equal(info.name, 'AmbiFlux')
+  assert.equal(info.contactEmail, CONTACT_EMAIL)
+
+  const md = await registered.get('ambiflux_get_markdown')?.execute({ path: '/about' }) as { path: string; markdown: string }
+  assert.deepEqual(md, { path: '/about', markdown: '# Mock /about' })
+
+  const presets = await registered.get('ambiflux_get_presets')?.execute({}) as { count: number; presets: Array<{ id: string }> }
+  assert.equal(presets.count, 1)
+  assert.equal(presets.presets[0]?.id, 'desk')
+
+  cleanup()
+  assert.deepEqual(unregistered, [
+    'ambiflux_get_site_info',
+    'ambiflux_get_markdown',
+    'ambiflux_get_presets'
+  ])
+  assert.equal(registered.size, 0)
+})
+
+test('registerAmbiFluxWebMcpTools is a safe no-op when navigator.modelContext is unavailable', () => {
+  const cleanup = registerAmbiFluxWebMcpTools(undefined)
+  assert.doesNotThrow(() => cleanup())
 })

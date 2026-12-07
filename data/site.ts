@@ -13,6 +13,15 @@ export const SITE_DESCRIPTION =
 export const CONTACT_EMAIL =
   process.env.NEXT_PUBLIC_CONTACT_EMAIL?.trim() || 'contact@ambiflux.app'
 
+export const CONTACT_PHONE =
+  process.env.NEXT_PUBLIC_CONTACT_PHONE?.trim() || ''
+
+export const ORG_LOCALITY =
+  process.env.NEXT_PUBLIC_ORG_LOCALITY?.trim() || 'Istanbul'
+
+export const ORG_COUNTRY =
+  process.env.NEXT_PUBLIC_ORG_COUNTRY?.trim() || 'TR'
+
 export const GITHUB_ORG_URL = 'https://github.com/ovurrsl'
 export const GITHUB_REPO_URL = 'https://github.com/ovurrsl/Dynamic-Lighting'
 export const SAME_AS = [GITHUB_REPO_URL, GITHUB_ORG_URL] as const
@@ -175,6 +184,12 @@ export function buildHomepageJsonLd (siteUrl = SITE_URL) {
         url: siteUrl,
         description: SITE_DESCRIPTION,
         email: CONTACT_EMAIL,
+        ...(CONTACT_PHONE.length > 0 ? { telephone: CONTACT_PHONE } : {}),
+        address: {
+          '@type': 'PostalAddress',
+          addressLocality: ORG_LOCALITY,
+          addressCountry: ORG_COUNTRY
+        },
         contactPoint: [
           {
             '@type': 'ContactPoint',

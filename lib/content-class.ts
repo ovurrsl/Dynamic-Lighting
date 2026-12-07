@@ -1,12 +1,12 @@
 /**
  * Pluggable content label. The ONNX file is optional. Without it the
- * heuristic below is the whole classifier. Native NPU is out of scope.
+ * heuristic below is the whole classifier.
  */
 
 export type ContentKind = 'game' | 'film' | 'browser-desktop'
 
 export interface ContentModel {
-  readonly backend: 'heuristic' | 'webgpu' | 'wasm'
+  readonly backend: 'webnn-npu' | 'wasm' | 'webgpu' | 'heuristic'
   classify (rgba: Uint8ClampedArray, width: number, height: number): Promise<ContentKind>
 }
 

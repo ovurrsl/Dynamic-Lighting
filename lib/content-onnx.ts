@@ -1,12 +1,41 @@
 import type { ContentModel } from '#lib/content-class'
 import { isContentKind } from '#lib/content-class'
+import { selectInferenceOrder, type OnnxBackend } from '#lib/content-policy'
 
 /**
  * Optional ONNX backend. Imported only after `/models/content.onnx` exists.
  * `onnxruntime-web` is MIT. The weights are not in this repo.
+ *
+ * Inference order defaults to WebNN (`deviceType: 'npu'`) -> WASM/CPU so GPU
+ * load stays ~0%. WebGPU inference is opt-in only via `allowWebGpu: true`.
  */
 
 const INPUT = 32 * 18
+
+export interface NavigatorMlLike {
+  ml?: {
+    createContext?: (options: { deviceType: 'npu' | 'gpu' | 'cpu' }) => Promise<unknown>
+  }
+}
+
+export interface OnnxLoadOptions {
+  allowWebGpu?: boolean
+  isTesla?: boolean
+  navigator?: NavigatorMlLike
+}
+
+export async function probeWebNnNpu (
+  nav: NavigatorMlLike | undefined = (globalThis as { navigator?: NavigatorMlLike }).navigator
+): Promise<boolean> {
+  const createContext = nav?.ml?.createContext
+  if (typeof createContext !== 'function') return false
+  try {
+    const context = await createContext.call(nav?.ml, { deviceType: 'npu' })
+    return context !== null && context !== undefined
+  } catch {
+    return false
+  }
+}
 
 function downscale (rgba: Uint8ClampedArray, width: number, height: number): Float32Array {
   const out = new Float32Array(3 * INPUT)
@@ -24,13 +53,31 @@ function downscale (rgba: Uint8ClampedArray, width: number, height: number): Flo
   return out
 }
 
-export async function tryLoadOnnxModel (url = '/models/content.onnx'): Promise<ContentModel | null> {
+function executionProvidersFor (backend: OnnxBackend): unknown[] {
+  if (backend === 'webnn-npu') {
+    return [{ name: 'webnn', deviceType: 'npu' }]
+  }
+  return [backend]
+}
+
+export async function tryLoadOnnxModel (
+  url = '/models/content.onnx',
+  options: OnnxLoadOptions = {}
+): Promise<ContentModel | null> {
   const probe = await fetch(url, { method: 'HEAD' }).catch(() => null)
   if (probe === null || !probe.ok) return null
   const ort = await import('onnxruntime-web')
-  for (const backend of ['webgpu', 'wasm'] as const) {
+  const order = selectInferenceOrder(options)
+
+  for (const backend of order) {
+    if (backend === 'webnn-npu') {
+      const hasNpu = await probeWebNnNpu(options.navigator)
+      if (!hasNpu) continue
+    }
     try {
-      const session = await ort.InferenceSession.create(url, { executionProviders: [backend] })
+      const session = await ort.InferenceSession.create(url, {
+        executionProviders: executionProvidersFor(backend) as never
+      })
       const inputName = session.inputNames[0]
       if (inputName === undefined) continue
       return {

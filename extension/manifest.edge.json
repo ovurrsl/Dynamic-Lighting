@@ -3,7 +3,7 @@
   "name": "AmbiFlux",
   "version": "0.1.0",
   "description": "Ekranı takip eden ambilight motoru: yakalama, örnekleme ve seri port.",
-  "minimum_chrome_version": "116",
+  "minimum_chrome_version": "120",
   "permissions": ["offscreen", "desktopCapture", "storage"],
   "background": {
     "service_worker": "sw.js",

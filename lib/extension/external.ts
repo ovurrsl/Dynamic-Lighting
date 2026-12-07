@@ -21,6 +21,7 @@ export function parseExtensionOrigins (raw: string | undefined): string[] {
     let origin = part.trim()
     if (origin.endsWith('/*')) origin = origin.slice(0, -2)
     origin = origin.replace(/\/+$/, '')
+    if (origin.includes('*')) continue
     if (!/^https?:\/\/[^/\s]+$/.test(origin)) continue
     let parsed: URL
     try {
@@ -29,6 +30,9 @@ export function parseExtensionOrigins (raw: string | undefined): string[] {
       continue
     }
     if (parsed.origin !== origin) continue
+    if (parsed.username !== '' || parsed.password !== '') continue
+    const isLocalPanel = (LOCAL_PANEL_ORIGINS as readonly string[]).includes(origin)
+    if (parsed.protocol !== 'https:' && !isLocalPanel) continue
     if (!out.includes(origin)) out.push(origin)
   }
   return out

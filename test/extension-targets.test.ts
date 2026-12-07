@@ -34,4 +34,22 @@ test('chrome, edge, and firefox manifests are UI-less and share the panel origin
   assert.deepEqual((firefox.background as { scripts: string[] }).scripts, ['background.js'])
   assert.equal(JSON.stringify(firefox.permissions).includes('desktopCapture'), false)
   assert.equal((chrome.background as { service_worker: string }).service_worker, 'sw.js')
+
+  const pkg = read('../package.json') as { browserslist: string[] }
+  const chromeRule = pkg.browserslist.find((entry) => entry.startsWith('chrome >='))
+  assert.ok(chromeRule)
+  const expectedMinChrome = chromeRule.replace(/[^0-9]/g, '')
+  assert.equal(chrome.minimum_chrome_version, expectedMinChrome)
+  assert.equal(edge.minimum_chrome_version, expectedMinChrome)
+
+  const extensionRuleDoc = readFileSync(new URL('../agents/rules/extension.md', import.meta.url), 'utf8')
+  const declaredPermissions = new Set<string>()
+  for (const manifest of [chrome, edge, firefox]) {
+    for (const perm of (manifest.permissions as string[] | undefined) ?? []) {
+      declaredPermissions.add(perm)
+    }
+  }
+  for (const perm of declaredPermissions) {
+    assert.ok(extensionRuleDoc.includes(`\`${perm}\``), `missing permission justification for ${perm} in agents/rules/extension.md`)
+  }
 })

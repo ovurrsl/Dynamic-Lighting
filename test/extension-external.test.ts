@@ -24,8 +24,11 @@ test('externally_connectable is localhost until the build adds env origins', () 
   assert.equal(isAllowedExternalOrigin(undefined, ''), false)
   const extra = 'https://panel.example'
   assert.deepEqual(parseExtensionOrigins(` ${extra}/ , not a url `), [extra])
+  assert.deepEqual(parseExtensionOrigins('http://panel.example, http://192.168.1.5:3000, http://localhost:8080, *, https://*, https://*.panel.example, https://user:pass@panel.example'), [])
+  assert.deepEqual(parseExtensionOrigins('http://localhost:3000, https://panel.example/*'), ['http://localhost:3000', 'https://panel.example'])
   assert.deepEqual(panelOrigins(`${extra}/*`), [...LOCAL_PANEL_ORIGINS, extra])
   assert.equal(isAllowedExternalOrigin(extra, extra), true)
+  assert.equal(isAllowedExternalOrigin('http://panel.example', 'http://panel.example'), false)
 })
 
 test('an external status reply drops the LED preview and keeps the counters', () => {

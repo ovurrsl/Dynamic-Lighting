@@ -42,7 +42,7 @@ const chromium = {
   entryPoints: ['extension/src/sw.ts', 'extension/src/offscreen.ts'],
   bundle: true,
   format: 'esm',
-  target: 'chrome116',
+  target: 'chrome120',
   platform: 'browser',
   sourcemap: true,
   minify: false,

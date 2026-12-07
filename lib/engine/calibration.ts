@@ -283,3 +283,89 @@ export function renderCalibrationColors (
   }
   return out
 }
+
+export type LedStripDensity = 30 | 60 | 144
+
+export type MonitorSizePresetId = '24-16x9' | '27-16x9' | '32-16x9' | '34-21x9' | '49-32x9'
+
+export interface MonitorSizePreset {
+  readonly id: MonitorSizePresetId
+  readonly label: string
+  readonly diagonalInches: number
+  readonly aspectRatio: number
+}
+
+export const MONITOR_SIZE_PRESETS: readonly MonitorSizePreset[] = Object.freeze([
+  Object.freeze({ id: '24-16x9', label: '24" (16:9)', diagonalInches: 24, aspectRatio: 16 / 9 }),
+  Object.freeze({ id: '27-16x9', label: '27" (16:9)', diagonalInches: 27, aspectRatio: 16 / 9 }),
+  Object.freeze({ id: '32-16x9', label: '32" (16:9)', diagonalInches: 32, aspectRatio: 16 / 9 }),
+  Object.freeze({ id: '34-21x9', label: '34" Ultrawide (21:9)', diagonalInches: 34, aspectRatio: 21 / 9 }),
+  Object.freeze({ id: '49-32x9', label: '49" Süper Geniş (32:9)', diagonalInches: 49, aspectRatio: 32 / 9 })
+])
+
+export interface EstimatedEdgeCounts {
+  readonly top: number
+  readonly right: number
+  readonly bottom: number
+  readonly left: number
+  readonly aspectRatio: number
+  readonly total: number
+}
+
+/**
+ * Estimates per-edge LED counts from monitor diagonal size, aspect ratio, and
+ * strip density (`30`, `60`, or `144` LED/m), subtracting a small bezel
+ * mounting setback on each side.
+ */
+export function estimateMonitorEdgeCounts (
+  diagonalInches: number,
+  aspectRatio: number,
+  densityPerMeter: LedStripDensity,
+  setbackCm = 2.5
+): EstimatedEdgeCounts {
+  const safeDiag = Number.isFinite(diagonalInches) && diagonalInches > 5 ? diagonalInches : 27
+  const safeAspect = Number.isFinite(aspectRatio) && aspectRatio > 0.2 ? aspectRatio : 16 / 9
+  const safeSetback = Number.isFinite(setbackCm) && setbackCm >= 0 ? setbackCm : 2.5
+
+  const diagCm = safeDiag * 2.54
+  const heightCm = diagCm / Math.hypot(safeAspect, 1)
+  const widthCm = heightCm * safeAspect
+
+  const usableW = Math.max(5, widthCm - 2 * safeSetback)
+  const usableH = Math.max(5, heightCm - 2 * safeSetback)
+
+  const horizontal = Math.max(1, Math.round((usableW / 100) * densityPerMeter))
+  const vertical = Math.max(1, Math.round((usableH / 100) * densityPerMeter))
+
+  return {
+    top: horizontal,
+    right: vertical,
+    bottom: horizontal,
+    left: vertical,
+    aspectRatio: safeAspect,
+    total: (horizontal + vertical) * 2
+  }
+}
+
+/**
+ * Applies a monitor size + strip density preset to a classic layout, resetting
+ * `offset: 0` and clearing any stale `gap` whose position could exceed the new strip.
+ */
+export function applyMonitorPreset (
+  spec: ClassicLayoutSpec,
+  presetId: MonitorSizePresetId,
+  densityPerMeter: LedStripDensity
+): ClassicLayoutSpec {
+  const preset = MONITOR_SIZE_PRESETS.find((p) => p.id === presetId) ?? MONITOR_SIZE_PRESETS[1]!
+  const est = estimateMonitorEdgeCounts(preset.diagonalInches, preset.aspectRatio, densityPerMeter)
+  const { gap: _removedGap, ...rest } = spec
+  return {
+    ...rest,
+    top: est.top,
+    right: est.right,
+    bottom: est.bottom,
+    left: est.left,
+    aspectRatio: est.aspectRatio,
+    offset: 0
+  }
+}

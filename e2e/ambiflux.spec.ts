@@ -408,6 +408,10 @@ test('LED start position and direction calibration wizard smoke check', async ({
   await page.getByRole('tab', { name: 'LED Sihirbazı ve Yerleşim' }).click()
   await expect(page.getByText('Kolay Başlangıç ve Yön Sihirbazı')).toBeVisible()
 
+  // Apply monitor size/density LED calculator preset (default 27" + 60 LED/m)
+  await page.getByRole('button', { name: 'Kenar sayılarını doldur' }).click()
+  await expect(page.getByText(/Hesaplanan yerleşim: Üst \d+, Sağ \d+/)).toBeVisible()
+
   // Activate Marker (İşaretçi) mode and verify legend + front-view overlay in SVG
   await page.getByRole('button', { name: 'İşaretçi (0→1→2)' }).click()
   await expect(page.getByText('Beyaz = LED 0 · Yeşil = 1–3 · Kırmızı = 4–6 · Mavi = Son LED')).toBeVisible()
@@ -417,9 +421,9 @@ test('LED start position and direction calibration wizard smoke check', async ({
   await page.getByRole('button', { name: '4 Kenar rengi' }).click()
   await expect(page.getByText(/Üst = Kırmızı · Sağ = Yeşil · Alt = Mavi · Sol = Sarı/)).toBeVisible()
 
-  // Apply Bottom-center quick preset -> sağ alt · Saat yönünde ↻ · kaydırma 17
+  // Apply Bottom-center quick preset -> sağ alt · Saat yönünde ↻ · kaydırma 16 (33 bottom LEDs / 2)
   await page.getByRole('button', { name: 'Alt orta' }).click()
-  await expect(page.getByText('sağ alt · Saat yönünde ↻ · kaydırma 17')).toBeVisible()
+  await expect(page.getByText('sağ alt · Saat yönünde ↻ · kaydırma 16')).toBeVisible()
 
   // Reverse direction while keeping physical LED 0
   await page.getByRole('button', { name: 'Yönü ters çevir (↻ ↔ ↺)' }).click()

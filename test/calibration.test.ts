@@ -2,9 +2,12 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
+  MONITOR_SIZE_PRESETS,
   activeLedCount,
+  applyMonitorPreset,
   applyQuickStart,
   calibrationCssAt,
+  estimateMonitorEdgeCounts,
   makeLedIndexStart,
   mirrorRearMount,
   nudgeStartOffset,
@@ -171,4 +174,27 @@ test('calibration pattern generators produce expected marker, chase, edges, and 
   assert.equal(((p[0]! << 8) | p[1]!), 65535)
   assert.equal(((p[2]! << 8) | p[3]!), 65535)
   assert.equal(((p[4]! << 8) | p[5]!), 65535)
+})
+
+test('estimateMonitorEdgeCounts and applyMonitorPreset compute edge counts and clear stale gaps', () => {
+  const est27 = estimateMonitorEdgeCounts(27, 16 / 9, 60)
+  assert.ok(est27.top >= 32 && est27.top <= 36, `expected 27" top in 32..36, got ${est27.top}`)
+  assert.ok(est27.right >= 16 && est27.right <= 21, `expected 27" side in 16..21, got ${est27.right}`)
+  assert.equal(est27.total, (est27.top + est27.right) * 2)
+
+  const est34 = estimateMonitorEdgeCounts(34, 21 / 9, 60)
+  assert.ok(est34.top > est34.right * 1.8)
+  assert.ok(Math.abs(est34.aspectRatio - 21 / 9) < 1e-9)
+
+  const withGap: ClassicLayoutSpec = {
+    ...REFERENCE_LAYOUT,
+    offset: 12,
+    gap: { position: 90, length: 10 }
+  }
+  const applied = applyMonitorPreset(withGap, '24-16x9', 30)
+  assert.equal(applied.gap, undefined)
+  assert.equal(applied.offset, 0)
+  const rects = classicLayout(applied)
+  assert.equal(rects.length, (applied.top + applied.right) * 2)
+  assert.equal(MONITOR_SIZE_PRESETS.length, 5)
 })

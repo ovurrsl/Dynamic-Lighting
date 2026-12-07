@@ -46,6 +46,8 @@ import {
   type SmoothingConfig
 } from '#lib/engine/config'
 import {
+  MONITOR_SIZE_PRESETS,
+  applyMonitorPreset,
   applyQuickStart,
   calibrationCssAt,
   makeLedIndexStart,
@@ -53,7 +55,9 @@ import {
   nudgeStartOffset,
   reverseDirection,
   type CalibrationMode,
-  type CalibrationState
+  type CalibrationState,
+  type LedStripDensity,
+  type MonitorSizePresetId
 } from '#lib/engine/calibration'
 import type { EffectKind } from '#lib/engine/effects'
 import {
@@ -382,6 +386,8 @@ export function LayoutCard ({
   const [notice, setNotice] = useState<Notice | null>(null)
   const [saving, setSaving] = useState(false)
   const [activeTab, setActiveTab] = useState<'live' | 'wizard' | 'advanced'>('live')
+  const [presetMonitor, setPresetMonitor] = useState<MonitorSizePresetId>('27-16x9')
+  const [presetDensity, setPresetDensity] = useState<LedStripDensity>(60)
   const [showWireOrder, setShowWireOrder] = useState(false)
 
   // 2-step colour-order wizard state
@@ -1432,6 +1438,83 @@ export function LayoutCard ({
                     )}
                   </div>
                 )}
+
+                <div className="flex flex-col gap-2">
+                  <span className="text-xs text-muted">Hızlı monitör boyutu hesaplayıcı</span>
+                  <div className="flex flex-wrap items-end gap-2">
+                    <Select
+                      className="min-w-44 flex-1"
+                      value={presetMonitor}
+                      variant="secondary"
+                      onChange={(value) => {
+                        if (value !== null) setPresetMonitor(value as MonitorSizePresetId)
+                      }}
+                    >
+                      <Label>Monitör boyutu</Label>
+                      <Select.Trigger>
+                        <Select.Value />
+                        <Select.Indicator />
+                      </Select.Trigger>
+                      <Select.Popover>
+                        <ListBox>
+                          {MONITOR_SIZE_PRESETS.map((preset) => (
+                            <ListBox.Item id={preset.id} key={preset.id} textValue={preset.label}>
+                              {preset.label}
+                              <ListBox.ItemIndicator />
+                            </ListBox.Item>
+                          ))}
+                        </ListBox>
+                      </Select.Popover>
+                    </Select>
+
+                    <Select
+                      className="w-40"
+                      value={String(presetDensity)}
+                      variant="secondary"
+                      onChange={(value) => {
+                        if (value !== null) setPresetDensity(Number(value) as LedStripDensity)
+                      }}
+                    >
+                      <Label>Şerit yoğunluğu</Label>
+                      <Select.Trigger>
+                        <Select.Value />
+                        <Select.Indicator />
+                      </Select.Trigger>
+                      <Select.Popover>
+                        <ListBox>
+                          <ListBox.Item id="30" textValue="30 LED/m">
+                            30 LED/m
+                            <ListBox.ItemIndicator />
+                          </ListBox.Item>
+                          <ListBox.Item id="60" textValue="60 LED/m (önerilen)">
+                            60 LED/m (önerilen)
+                            <ListBox.ItemIndicator />
+                          </ListBox.Item>
+                          <ListBox.Item id="144" textValue="144 LED/m">
+                            144 LED/m
+                            <ListBox.ItemIndicator />
+                          </ListBox.Item>
+                        </ListBox>
+                      </Select.Popover>
+                    </Select>
+
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onPress={() => {
+                        const next = applyMonitorPreset(layout, presetMonitor, presetDensity)
+                        patchLayout(next)
+                        const total = next.top + next.right + next.bottom + next.left
+                        setNotice({
+                          status: 'accent',
+                          text: `Hesaplanan yerleşim: Üst ${next.top}, Sağ ${next.right}, Alt ${next.bottom}, Sol ${next.left} (toplam ${total} LED). Kaydetmek için Uygula'ya basın.`
+                        })
+                      }}
+                    >
+                      Kenar sayılarını doldur
+                    </Button>
+                  </div>
+                </div>
 
                 <div className="flex flex-col gap-2">
                   <span className="text-xs text-muted">Hızlı başlangıç noktası (LED 0)</span>

@@ -1,5 +1,6 @@
 'use client'
 
+import dynamic from 'next/dynamic'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Alert,
@@ -12,21 +13,16 @@ import {
   ColorSlider,
   ColorSwatch,
   ColorSwatchPicker,
-  InputGroup,
   Label,
-  ListBox,
-  Select,
   Slider,
   Surface,
   Switch,
-  TextField,
   parseColor,
   toast,
   type Color
 } from '@heroui/react'
 
-import { DeviceCard, type DeviceStatusSnapshot } from '#components/DeviceCard'
-import { LayoutCard } from '#components/LayoutCard'
+import type { DeviceStatusSnapshot } from '#components/DeviceCard'
 import { LedFrame } from '#components/LedFrame'
 import { srgbToLinear, toHex, toLinear16, toRgb8 } from '#lib/colour'
 import {
@@ -42,12 +38,31 @@ import {
   resolveLayout,
   type EngineConfig
 } from '#lib/engine/config'
-import { createBrowserCapture, isDisplayCaptureSupported, type BrowserCapture } from '#lib/browser-capture'
+import type { BrowserCapture } from '#lib/browser-capture'
 import type { ColorControlMode, SolidColorCommand } from '#lib/extension/messages'
 import { sendColorCommand, startExtensionCapture, stopEngine } from '#lib/extension-client'
 import { clamp01 } from '#lib/light'
 import { frameAspect } from '#lib/preview'
 import { buildSolidAfxFrame, createDirectSerialLink, type DirectSerialSnapshot } from '#lib/web-serial'
+
+function BelowFoldFallback () {
+  return <div aria-busy="true" className="min-h-56 rounded-2xl border border-border bg-surface/60 p-6" />
+}
+
+const LayoutCard = dynamic(
+  () => import('#components/LayoutCard').then((m) => m.LayoutCard),
+  { ssr: false, loading: () => <BelowFoldFallback /> }
+)
+
+const DeviceCard = dynamic(
+  () => import('#components/DeviceCard').then((m) => m.DeviceCard),
+  { ssr: false, loading: () => <BelowFoldFallback /> }
+)
+
+const PresetsManager = dynamic(
+  () => import('#components/PresetsManager').then((m) => m.PresetsManager),
+  { ssr: false }
+)
 
 const PRESET_COLORS = [
   '#ef4444', '#f97316', '#eab308', '#22c55e',
@@ -307,7 +322,10 @@ export function ControlPanel ({
 
   useEffect(() => {
     mountedRef.current = true
-    setDisplayCaptureSupported(isDisplayCaptureSupported())
+    const supported =
+      typeof navigator !== 'undefined' &&
+      typeof navigator.mediaDevices?.getDisplayMedia === 'function'
+    setDisplayCaptureSupported(supported)
     const unsubscribe = directSerialLink.subscribe((snap) => {
       if (mountedRef.current) setDirectSerial(snap)
     })
@@ -315,6 +333,8 @@ export function ControlPanel ({
     return () => {
       mountedRef.current = false
       unsubscribe()
+      browserCaptureRef.current?.stop()
+      browserCaptureRef.current = null
       void directSerialLink.disconnect()
     }
   }, [directSerialLink])
@@ -329,7 +349,10 @@ export function ControlPanel ({
   const [externalLayoutSync, setExternalLayoutSync] = useState<{ config: EngineConfig; version: number } | null>(null)
   const syncVersionRef = useRef(0)
 
-  useEffect(() => {
+  const ensureBrowserCapture = useCallback(async (): Promise<BrowserCapture> => {
+    if (browserCaptureRef.current !== null) return browserCaptureRef.current
+    const { createBrowserCapture } = await import('#lib/browser-capture')
+    if (browserCaptureRef.current !== null) return browserCaptureRef.current
     const capture = createBrowserCapture({
       config: DEFAULT_ENGINE_CONFIG as EngineConfig,
       brightness: 70,
@@ -359,12 +382,7 @@ export function ControlPanel ({
       }
     })
     browserCaptureRef.current = capture
-    return () => {
-      capture.stop()
-      if (browserCaptureRef.current === capture) {
-        browserCaptureRef.current = null
-      }
-    }
+    return capture
   }, [directSerialLink])
 
   useEffect(() => {
@@ -510,24 +528,24 @@ export function ControlPanel ({
   }, [activeMode, color, commitSolid, dispatchColorCommand, isEnabled])
 
   const handleToggleBrowserCapture = useCallback(async () => {
-    const capture = browserCaptureRef.current
-    if (capture === null) return
     setCaptureError(null)
 
     if (browserCaptureRunningRef.current) {
-      capture.stop()
+      browserCaptureRef.current?.stop()
       setBrowserCaptureRunning(false)
       setBrowserPreviewHex(null)
       setBrowserCaptureFps(0)
       return
     }
 
+    setBrowserCaptureStarting(true)
+    const capture = await ensureBrowserCapture()
+    if (!mountedRef.current) return
     capture.setConfig(config)
     capture.setBrightness(brightness)
     capture.setEnabled(true)
     capture.setSolidLinear(null)
 
-    setBrowserCaptureStarting(true)
     const result = await capture.start()
     if (!mountedRef.current) return
     setBrowserCaptureStarting(false)
@@ -541,7 +559,7 @@ export function ControlPanel ({
     if (!result.cancelled) {
       setCaptureError(result.error ?? 'Tarayıcı ekran yakalama başlatılamadı.')
     }
-  }, [brightness, config])
+  }, [brightness, config, ensureBrowserCapture])
 
   const handleStartExtensionCapture = useCallback(async () => {
     setCaptureError(null)
@@ -983,126 +1001,65 @@ export function ControlPanel ({
                 </div>
                 )
               : (
-                <>
-                  <div className="flex flex-wrap items-end gap-3">
-                    <Select
-                      className="min-w-52 flex-1"
-                      isDisabled={presetsLoading || presets.length === 0}
-                      placeholder={presetsLoading ? 'Yükleniyor…' : 'Kayıtlı profil yok'}
-                      value={selectedPresetId}
-                      variant="secondary"
-                      onChange={(value) => setSelectedPresetId(value === null ? null : String(value))}
-                    >
-                      <Label>Kayıtlı profiller</Label>
-                      <Select.Trigger>
-                        <Select.Value />
-                        <Select.Indicator />
-                      </Select.Trigger>
-                      <Select.Popover>
-                        <ListBox>
-                          {presets.map((preset) => (
-                            <ListBox.Item id={preset.id} key={preset.id} textValue={preset.name}>
-                              {preset.name}
-                              <ListBox.ItemIndicator />
-                            </ListBox.Item>
-                          ))}
-                        </ListBox>
-                      </Select.Popover>
-                    </Select>
-                    <Button
-                      isDisabled={selectedPresetId === null || presetBusy !== null}
-                      size="sm"
-                      variant="secondary"
-                      onPress={handleApplyPreset}
-                    >
-                      Yükle
-                    </Button>
-                    <Button
-                      isDisabled={selectedPresetId === null || presetBusy !== null}
-                      isPending={presetBusy === 'delete'}
-                      size="sm"
-                      variant="danger-soft"
-                      onPress={() => { void handleDeletePreset() }}
-                    >
-                      Sil
-                    </Button>
-                  </div>
-
-                  <div className="flex flex-wrap items-end gap-3">
-                    <TextField
-                      className="min-w-52 flex-1"
-                      isDisabled={presetBusy !== null}
-                      name="presetName"
-                      value={presetName}
-                      onChange={setPresetName}
-                    >
-                      <Label>Geçerli yapılandırmayı kaydet</Label>
-                      <InputGroup variant="secondary">
-                        <InputGroup.Input placeholder="Örn. Oyun 27 inç" />
-                      </InputGroup>
-                    </TextField>
-                    <Button
-                      isDisabled={presetBusy !== null}
-                      isPending={presetBusy === 'save'}
-                      size="sm"
-                      variant="primary"
-                      onPress={() => { void handleSavePreset() }}
-                    >
-                      Kaydet
-                    </Button>
-                  </div>
-
-                  {presetsError !== null && (
-                    <Alert role="alert" status="danger">
-                      <Alert.Indicator />
-                      <Alert.Content>
-                        <Alert.Description>{presetsError}</Alert.Description>
-                      </Alert.Content>
-                    </Alert>
-                  )}
-                </>
+                <PresetsManager
+                  presetBusy={presetBusy}
+                  presetName={presetName}
+                  presets={presets}
+                  presetsError={presetsError}
+                  presetsLoading={presetsLoading}
+                  selectedPresetId={selectedPresetId}
+                  onApply={handleApplyPreset}
+                  onDelete={() => { void handleDeletePreset() }}
+                  onPresetNameChange={setPresetName}
+                  onSave={() => { void handleSavePreset() }}
+                  onSelectPreset={setSelectedPresetId}
+                />
                 )}
           </Card.Content>
         </Card>
 
-        <LayoutCard
-          externalConfig={externalLayoutSync}
-          onConfig={setConfig}
-          onDraftConfig={setDraftConfig}
-        />
+        <div className="defer-below-fold">
+          <LayoutCard
+            externalConfig={externalLayoutSync}
+            onConfig={setConfig}
+            onDraftConfig={setDraftConfig}
+          />
+        </div>
 
-        <DeviceCard
-          browserCaptureRunning={browserCaptureRunning}
-          browserCaptureSupported={displayCaptureSupported}
-          directSerial={directSerial}
-          onConnectSerial={(requestNew = true) => {
-            void directSerialLink.connect(requestNew).then((ok) => {
-              if (ok && isEnabled && activeMode === 'solid') {
-                const frame = buildSolidAfxFrame(config, toLinearTuple(color, brightness))
-                directSerialLink.sendFrame(frame)
+        <div className="defer-below-fold">
+          <DeviceCard
+            browserCaptureRunning={browserCaptureRunning}
+            browserCaptureSupported={displayCaptureSupported}
+            directSerial={directSerial}
+            onConnectSerial={(requestNew = true) => {
+              void directSerialLink.connect(requestNew).then((ok) => {
+                if (ok && isEnabled && activeMode === 'solid') {
+                  const frame = buildSolidAfxFrame(config, toLinearTuple(color, brightness))
+                  directSerialLink.sendFrame(frame)
+                }
+              })
+            }}
+            onDisconnectSerial={() => {
+              if (directSerialLink.snapshot().connected) {
+                directSerialLink.sendFrame(buildSolidAfxFrame(config, [0, 0, 0]))
               }
-            })
-          }}
-          onDisconnectSerial={() => {
-            if (directSerialLink.snapshot().connected) {
-              directSerialLink.sendFrame(buildSolidAfxFrame(config, [0, 0, 0]))
-            }
-            void directSerialLink.disconnect()
-          }}
-          onExtensionCaptureStarted={() => {
-            if (browserCaptureRunningRef.current) {
-              browserCaptureRef.current?.stop()
-              setBrowserCaptureRunning(false)
-              setBrowserPreviewHex(null)
-              setBrowserCaptureFps(0)
-            }
-            setActiveMode('capture')
-            setIsEnabled(true)
-            void dispatchColorCommand({ mode: 'capture', brightness })
-          }}
-          onStatusChange={setDeviceStatus}
-          onToggleBrowserCapture={() => { void handleToggleBrowserCapture() }}
-        />
+              void directSerialLink.disconnect()
+            }}
+            onExtensionCaptureStarted={() => {
+              if (browserCaptureRunningRef.current) {
+                browserCaptureRef.current?.stop()
+                setBrowserCaptureRunning(false)
+                setBrowserPreviewHex(null)
+                setBrowserCaptureFps(0)
+              }
+              setActiveMode('capture')
+              setIsEnabled(true)
+              void dispatchColorCommand({ mode: 'capture', brightness })
+            }}
+            onStatusChange={setDeviceStatus}
+            onToggleBrowserCapture={() => { void handleToggleBrowserCapture() }}
+          />
+        </div>
       </main>
     </div>
   )

@@ -23,7 +23,11 @@ const SECURITY_HEADERS = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
-  experimental: { turbopackPluginRuntimeStrategy: 'workerThreads' },
+  experimental: {
+    turbopackPluginRuntimeStrategy: 'workerThreads',
+    inlineCss: true,
+    optimizePackageImports: ['@heroui/react']
+  },
 
   // Fail the build on a type error rather than shipping it. This is the default,
   // stated explicitly because turning it off is a common shortcut and this is a

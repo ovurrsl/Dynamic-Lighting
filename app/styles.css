@@ -1,19 +1,61 @@
+@layer theme, base, components, utilities;
+
 /*
- * Order matters: Tailwind first, then HeroUI.
- *
- * Note what is deliberately NOT here: the official template adds
- * `@custom-variant dark (&:is(.dark *))`, but @heroui/styles already defines a
- * richer `dark` variant that also matches [data-theme="dark"], the element
- * itself, and prefers-color-scheme. Re-declaring it would replace that with a
- * narrower class-and-ancestor-only version.
- *
- * Tailwind is compiled by @tailwindcss/postcss here rather than the Vite plugin
- * the previous build used. HeroUI's stylesheet is source CSS (@apply, @utility,
- * @custom-variant), so this was the migration's biggest unknown; it was settled
- * by building a HeroUI ColorPicker on Next 16 and checking the CSS came out.
+ * Order matters: Tailwind first, then HeroUI primitives and only the HeroUI
+ * component stylesheets actually used by this app. Importing the full
+ * `@heroui/styles` barrel pulled all 70+ components (~436 KB) into a single
+ * render-blocking stylesheet on first load.
  */
 @import "tailwindcss";
-@import "@heroui/styles";
+@import "tw-animate-css";
+
+@import "@heroui/styles/base" layer(base);
+@import "@heroui/styles/base/scrollbar.css" layer(base);
+
+@import "@heroui/styles/components/close-button.css" layer(components);
+@import "@heroui/styles/components/description.css" layer(components);
+@import "@heroui/styles/components/error-message.css" layer(components);
+@import "@heroui/styles/components/field-error.css" layer(components);
+@import "@heroui/styles/components/label.css" layer(components);
+
+@import "@heroui/styles/components/disclosure.css" layer(components);
+@import "@heroui/styles/components/button.css" layer(components);
+
+@import "@heroui/styles/components/list-box-item.css" layer(components);
+@import "@heroui/styles/components/list-box-section.css" layer(components);
+@import "@heroui/styles/components/list-box.css" layer(components);
+
+@import "@heroui/styles/components/color-area.css" layer(components);
+@import "@heroui/styles/components/color-picker.css" layer(components);
+@import "@heroui/styles/components/color-slider.css" layer(components);
+@import "@heroui/styles/components/color-swatch.css" layer(components);
+@import "@heroui/styles/components/color-swatch-picker.css" layer(components);
+@import "@heroui/styles/components/color-input-group.css" layer(components);
+@import "@heroui/styles/components/color-field.css" layer(components);
+
+@import "@heroui/styles/components/slider.css" layer(components);
+@import "@heroui/styles/components/switch.css" layer(components);
+@import "@heroui/styles/components/chip.css" layer(components);
+
+@import "@heroui/styles/components/alert.css" layer(components);
+@import "@heroui/styles/components/spinner.css" layer(components);
+@import "@heroui/styles/components/toast.css" layer(components);
+
+@import "@heroui/styles/components/input.css" layer(components);
+@import "@heroui/styles/components/input-group.css" layer(components);
+@import "@heroui/styles/components/number-field.css" layer(components);
+@import "@heroui/styles/components/textfield.css" layer(components);
+
+@import "@heroui/styles/components/card.css" layer(components);
+@import "@heroui/styles/components/surface.css" layer(components);
+
+@import "@heroui/styles/components/modal.css" layer(components);
+@import "@heroui/styles/components/popover.css" layer(components);
+@import "@heroui/styles/components/select.css" layer(components);
+
+@import "@heroui/styles/themes/default" layer(theme);
+@import "@heroui/styles/utilities";
+@import "@heroui/styles/variants";
 
 @layer theme {
   :root {
@@ -39,5 +81,12 @@
 @layer components {
   .card {
     border: 1px solid var(--border);
+  }
+}
+
+@layer utilities {
+  .defer-below-fold {
+    content-visibility: auto;
+    contain-intrinsic-size: auto none auto 28rem;
   }
 }

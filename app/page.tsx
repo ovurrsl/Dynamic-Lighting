@@ -1,9 +1,9 @@
 'use client'
 
+import dynamic from 'next/dynamic'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Modal, Toast } from '@heroui/react'
+import { Toast } from '@heroui/react'
 
-import { Activation } from '#components/Activation'
 import { ControlPanel } from '#components/ControlPanel'
 import {
   isTokenInvalidError,
@@ -12,6 +12,11 @@ import {
   storeToken,
   type LicenceGrant
 } from '#lib/client-api'
+
+const ActivationModal = dynamic(
+  () => import('#components/ActivationModal').then((m) => m.ActivationModal),
+  { ssr: false }
+)
 
 /**
  * The panel shell. Was App.tsx + main.tsx under Vite; the StrictMode wrapper and
@@ -92,19 +97,14 @@ export default function Page () {
         token={grant?.token ?? null}
         onActivate={() => setIsActivating(true)}
       />
-      <Modal isOpen={isActivating} onOpenChange={setIsActivating}>
-        <Modal.Backdrop>
-          <Modal.Container placement="auto">
-            <Modal.Dialog className="sm:max-w-md">
-              <Modal.CloseTrigger />
-              <Activation
-                onActivated={accept}
-                onCancel={() => setIsActivating(false)}
-              />
-            </Modal.Dialog>
-          </Modal.Container>
-        </Modal.Backdrop>
-      </Modal>
+      {isActivating && (
+        <ActivationModal
+          isOpen={isActivating}
+          onActivated={accept}
+          onCancel={() => setIsActivating(false)}
+          onOpenChange={setIsActivating}
+        />
+      )}
     </>
   )
 }

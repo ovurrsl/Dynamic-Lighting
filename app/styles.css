@@ -55,3 +55,10 @@
 @import "@heroui/styles/themes/default" layer(theme);
 @import "@heroui/styles/utilities";
 @import "@heroui/styles/variants";
+
+@layer utilities {
+  .defer-below-fold {
+    content-visibility: auto;
+    contain-intrinsic-size: auto none auto 28rem;
+  }
+}

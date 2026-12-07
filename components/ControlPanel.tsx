@@ -13,20 +13,17 @@ import {
   ColorSlider,
   ColorSwatch,
   ColorSwatchPicker,
-  InputGroup,
   Label,
-  ListBox,
-  Select,
   Slider,
   Surface,
   Switch,
-  TextField,
   parseColor,
   Toast,
   toast,
   type Color
 } from '@heroui/react'
 
+import { DeferredSection } from '#components/DeferredSection'
 import type { DeviceStatusSnapshot } from '#components/DeviceCard'
 import { LedColorPreview } from '#components/LedColorPreview'
 import { PanelHero } from '#components/PanelHero'
@@ -43,26 +40,33 @@ import {
   resolveLayout,
   type EngineConfig
 } from '#lib/engine/config'
-import { createBrowserCapture, isDisplayCaptureSupported, type BrowserCapture } from '#lib/browser-capture'
+import type { BrowserCapture } from '#lib/browser-capture'
 import type { ColorControlMode, SolidColorCommand } from '#lib/extension/messages'
 import { sendColorCommand, startExtensionCapture, stopEngine } from '#lib/extension-client'
 import { clamp01 } from '#lib/light'
 import { frameAspect } from '#lib/preview'
 import { buildSolidAfxFrame, createDirectSerialLink, type DirectSerialSnapshot } from '#lib/web-serial'
 
+const LocalPresetsCard = dynamic(
+  () => import('#components/LocalPresetsCard').then((mod) => mod.LocalPresetsCard),
+  { ssr: false, loading: () => <SectionFallback title="Profiller" /> }
+)
+
 const LayoutCard = dynamic(() => import('#components/LayoutCard').then((mod) => mod.LayoutCard), {
+  ssr: false,
   loading: () => <SectionFallback title="Yerleşim" />
 })
 
 const DeviceCard = dynamic(() => import('#components/DeviceCard').then((mod) => mod.DeviceCard), {
+  ssr: false,
   loading: () => <SectionFallback title="Cihaz" />
 })
 
 function SectionFallback ({ title }: { title: string }) {
   return (
-    <Card>
+    <Card className="min-h-48">
       <Card.Header>
-        <Card.Title>{title}</Card.Title>
+        <Card.Title render={(props) => <h2 {...props} />}>{title}</Card.Title>
         <Card.Description>Yükleniyor.</Card.Description>
       </Card.Header>
     </Card>
@@ -134,7 +138,8 @@ function StripPreview ({
   const solidCss = useMemo(() => {
     const { r, g, b } = toRgb8(color)
     const scale = brightness / 100
-    return `rgb(${Math.round(r * scale)} ${Math.round(g * scale)} ${Math.round(b * scale)})`
+    const hex = (v: number) => Math.max(0, Math.min(255, Math.round(v * scale))).toString(16).padStart(2, '0')
+    return `#${hex(r)}${hex(g)}${hex(b)}`
   }, [color, brightness])
 
   return (
@@ -191,7 +196,10 @@ export function ControlPanel () {
 
   useEffect(() => {
     mountedRef.current = true
-    setDisplayCaptureSupported(isDisplayCaptureSupported())
+    const supported =
+      typeof navigator !== 'undefined' &&
+      typeof navigator.mediaDevices?.getDisplayMedia === 'function'
+    setDisplayCaptureSupported(supported)
     const unsubscribe = directSerialLink.subscribe((snap) => {
       if (mountedRef.current) setDirectSerial(snap)
     })
@@ -199,6 +207,8 @@ export function ControlPanel () {
     return () => {
       mountedRef.current = false
       unsubscribe()
+      browserCaptureRef.current?.stop()
+      browserCaptureRef.current = null
       void directSerialLink.disconnect()
     }
   }, [directSerialLink])
@@ -213,7 +223,10 @@ export function ControlPanel () {
   const [externalLayoutSync, setExternalLayoutSync] = useState<{ config: EngineConfig; version: number } | null>(null)
   const syncVersionRef = useRef(0)
 
-  useEffect(() => {
+  const ensureBrowserCapture = useCallback(async (): Promise<BrowserCapture> => {
+    if (browserCaptureRef.current !== null) return browserCaptureRef.current
+    const { createBrowserCapture } = await import('#lib/browser-capture')
+    if (browserCaptureRef.current !== null) return browserCaptureRef.current
     const capture = createBrowserCapture({
       config: DEFAULT_ENGINE_CONFIG as EngineConfig,
       brightness: 70,
@@ -261,12 +274,7 @@ export function ControlPanel () {
       }
     })
     browserCaptureRef.current = capture
-    return () => {
-      capture.stop()
-      if (browserCaptureRef.current === capture) {
-        browserCaptureRef.current = null
-      }
-    }
+    return capture
   }, [directSerialLink])
 
   useEffect(() => {
@@ -439,24 +447,24 @@ export function ControlPanel () {
   }, [activeMode, color, commitSolid, dispatchColorCommand, isEnabled])
 
   const handleToggleBrowserCapture = useCallback(async () => {
-    const capture = browserCaptureRef.current
-    if (capture === null) return
     setCaptureError(null)
 
     if (browserCaptureRunningRef.current) {
-      capture.stop()
+      browserCaptureRef.current?.stop()
       setBrowserCaptureRunning(false)
       setBrowserPreviewHex(null)
       setBrowserCaptureFps(0)
       return
     }
 
+    setBrowserCaptureStarting(true)
+    const capture = await ensureBrowserCapture()
+    if (!mountedRef.current) return
     capture.setConfig(config)
     capture.setBrightness(brightness)
     capture.setEnabled(true)
     capture.setSolidLinear(null)
 
-    setBrowserCaptureStarting(true)
     const result = await capture.start()
     if (!mountedRef.current) return
     setBrowserCaptureStarting(false)
@@ -470,7 +478,7 @@ export function ControlPanel () {
     if (!result.cancelled) {
       setCaptureError(result.error ?? 'Tarayıcı ekran yakalama başlatılamadı.')
     }
-  }, [brightness, config])
+  }, [brightness, config, ensureBrowserCapture])
 
   const handleStartExtensionCapture = useCallback(async () => {
     setCaptureError(null)
@@ -650,7 +658,7 @@ export function ControlPanel () {
                   <ColorSwatchPicker
                     aria-label="Hazır renkler"
                     className="justify-center pt-2"
-                    size="md"
+                    size="lg"
                     onChange={(next) => {
                       setColor(next)
                       commitSolid(next, brightness)
@@ -788,8 +796,10 @@ export function ControlPanel () {
               </div>
 
               <Switch
+                aria-label="İçerik sınıfı"
+                className="min-h-11"
                 isSelected={classifyOn}
-                size="sm"
+                size="md"
                 onChange={(on) => {
                   setClassifyOn(on)
                   try {
@@ -798,11 +808,11 @@ export function ControlPanel () {
                   } catch { /* ignore */ }
                 }}
               >
+                <Switch.Control>
+                  <Switch.Thumb />
+                </Switch.Control>
                 <Switch.Content>
-                  <Switch.Control>
-                    <Switch.Thumb />
-                  </Switch.Control>
-                  İçerik sınıfı
+                  <Label>İçerik sınıfı</Label>
                 </Switch.Content>
               </Switch>
               {contentKind !== null && (
@@ -868,137 +878,82 @@ export function ControlPanel () {
           </Card>
         </div>
 
-        <Card variant="default">
-          <Card.Header>
-            <Card.Title render={(props) => <h2 {...props} />}>Profiller</Card.Title>
-            <Card.Description>
-              Monitör yerleşimini ve kalibrasyon ayarlarını bu tarayıcıya kaydedin veya geri yükleyin.
-            </Card.Description>
-          </Card.Header>
-          <Card.Content className="flex flex-col gap-4">
-                <>
-                  <div className="flex flex-wrap items-end gap-3">
-                    <Select
-                      className="min-w-52 flex-1"
-                      isDisabled={presetsLoading || presets.length === 0}
-                      placeholder={presetsLoading ? 'Yükleniyor…' : 'Kayıtlı profil yok'}
-                      value={selectedPresetId}
-                      variant="secondary"
-                      onChange={(value) => setSelectedPresetId(value === null ? null : String(value))}
-                    >
-                      <Label>Kayıtlı profiller</Label>
-                      <Select.Trigger>
-                        <Select.Value />
-                        <Select.Indicator />
-                      </Select.Trigger>
-                      <Select.Popover>
-                        <ListBox>
-                          {presets.map((preset) => (
-                            <ListBox.Item id={preset.id} key={preset.id} textValue={preset.name}>
-                              {preset.name}
-                              <ListBox.ItemIndicator />
-                            </ListBox.Item>
-                          ))}
-                        </ListBox>
-                      </Select.Popover>
-                    </Select>
-                    <Button
-                      isDisabled={selectedPresetId === null || presetBusy !== null}
-                      size="sm"
-                      variant="secondary"
-                      onPress={handleApplyPreset}
-                    >
-                      Yükle
-                    </Button>
-                    <Button
-                      isDisabled={selectedPresetId === null || presetBusy !== null}
-                      isPending={presetBusy === 'delete'}
-                      size="sm"
-                      variant="danger-soft"
-                      onPress={() => { void handleDeletePreset() }}
-                    >
-                      Sil
-                    </Button>
-                  </div>
+        <DeferredSection
+          className="defer-below-fold"
+          fallback={<SectionFallback title="Profiller" />}
+          idleTimeoutMs={1200}
+        >
+          <Suspense fallback={<SectionFallback title="Profiller" />}>
+            <LocalPresetsCard
+              presetBusy={presetBusy}
+              presetName={presetName}
+              presets={presets}
+              presetsError={presetsError}
+              presetsLoading={presetsLoading}
+              selectedPresetId={selectedPresetId}
+              onApply={handleApplyPreset}
+              onDelete={() => { void handleDeletePreset() }}
+              onPresetNameChange={setPresetName}
+              onSave={() => { void handleSavePreset() }}
+              onSelectPreset={setSelectedPresetId}
+            />
+          </Suspense>
+        </DeferredSection>
 
-                  <div className="flex flex-wrap items-end gap-3">
-                    <TextField
-                      className="min-w-52 flex-1"
-                      isDisabled={presetBusy !== null}
-                      name="presetName"
-                      value={presetName}
-                      onChange={setPresetName}
-                    >
-                      <Label>Geçerli yapılandırmayı kaydet</Label>
-                      <InputGroup variant="secondary">
-                        <InputGroup.Input placeholder="Örn. Oyun 27 inç" />
-                      </InputGroup>
-                    </TextField>
-                    <Button
-                      isDisabled={presetBusy !== null}
-                      isPending={presetBusy === 'save'}
-                      size="sm"
-                      variant="primary"
-                      onPress={() => { void handleSavePreset() }}
-                    >
-                      Kaydet
-                    </Button>
-                  </div>
+        <DeferredSection
+          className="defer-below-fold"
+          fallback={<SectionFallback title="Yerleşim" />}
+          idleTimeoutMs={1500}
+        >
+          <Suspense fallback={<SectionFallback title="Yerleşim" />}>
+            <LayoutCard
+              externalConfig={externalLayoutSync}
+              onConfig={setConfig}
+              onDraftConfig={setDraftConfig}
+            />
+          </Suspense>
+        </DeferredSection>
 
-                  {presetsError !== null && (
-                    <Alert role="alert" status="danger">
-                      <Alert.Indicator />
-                      <Alert.Content>
-                        <Alert.Description>{presetsError}</Alert.Description>
-                      </Alert.Content>
-                    </Alert>
-                  )}
-                </>
-          </Card.Content>
-        </Card>
-
-        <Suspense fallback={<SectionFallback title="Yerleşim" />}>
-          <LayoutCard
-            externalConfig={externalLayoutSync}
-            onConfig={setConfig}
-            onDraftConfig={setDraftConfig}
-          />
-        </Suspense>
-
-        <Suspense fallback={<SectionFallback title="Cihaz" />}>
-        <DeviceCard
-          browserCaptureRunning={browserCaptureRunning}
-          browserCaptureSupported={displayCaptureSupported}
-          directSerial={directSerial}
-          onConnectSerial={(requestNew = true) => {
-            void directSerialLink.connect(requestNew).then((ok) => {
-              if (ok && isEnabled && activeMode === 'solid') {
-                const frame = buildSolidAfxFrame(config, toLinearTuple(color, brightness))
-                directSerialLink.sendFrame(frame)
-              }
-            })
-          }}
-          onDisconnectSerial={() => {
-            if (directSerialLink.snapshot().connected) {
-              directSerialLink.sendFrame(buildSolidAfxFrame(config, [0, 0, 0]))
-            }
-            void directSerialLink.disconnect()
-          }}
-          onExtensionCaptureStarted={() => {
-            if (browserCaptureRunningRef.current) {
-              browserCaptureRef.current?.stop()
-              setBrowserCaptureRunning(false)
-              setBrowserPreviewHex(null)
-              setBrowserCaptureFps(0)
-            }
-            setActiveMode('capture')
-            setIsEnabled(true)
-            void dispatchColorCommand({ mode: 'capture', brightness })
-          }}
-          onStatusChange={setDeviceStatus}
-          onToggleBrowserCapture={() => { void handleToggleBrowserCapture() }}
-        />
-        </Suspense>
+        <DeferredSection
+          className="defer-below-fold"
+          fallback={<SectionFallback title="Cihaz" />}
+          idleTimeoutMs={1500}
+        >
+          <Suspense fallback={<SectionFallback title="Cihaz" />}>
+            <DeviceCard
+              browserCaptureRunning={browserCaptureRunning}
+              browserCaptureSupported={displayCaptureSupported}
+              directSerial={directSerial}
+              onConnectSerial={(requestNew = true) => {
+                void directSerialLink.connect(requestNew).then((ok) => {
+                  if (ok && isEnabled && activeMode === 'solid') {
+                    const frame = buildSolidAfxFrame(config, toLinearTuple(color, brightness))
+                    directSerialLink.sendFrame(frame)
+                  }
+                })
+              }}
+              onDisconnectSerial={() => {
+                if (directSerialLink.snapshot().connected) {
+                  directSerialLink.sendFrame(buildSolidAfxFrame(config, [0, 0, 0]))
+                }
+                void directSerialLink.disconnect()
+              }}
+              onExtensionCaptureStarted={() => {
+                if (browserCaptureRunningRef.current) {
+                  browserCaptureRef.current?.stop()
+                  setBrowserCaptureRunning(false)
+                  setBrowserPreviewHex(null)
+                  setBrowserCaptureFps(0)
+                }
+                setActiveMode('capture')
+                setIsEnabled(true)
+                void dispatchColorCommand({ mode: 'capture', brightness })
+              }}
+              onStatusChange={setDeviceStatus}
+              onToggleBrowserCapture={() => { void handleToggleBrowserCapture() }}
+            />
+          </Suspense>
+        </DeferredSection>
       </main>
     </div>
   )

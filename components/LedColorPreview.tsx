@@ -1,8 +1,9 @@
 'use client'
 
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import type { LedRect } from '#lib/engine/types'
+import { parsePreviewColor } from '#lib/preview'
 import { choosePreviewTier, type PreviewTier } from '#lib/preview-tier'
 
 /** Structural WebGPU types. This TypeScript DOM lib does not ship them. */
@@ -50,40 +51,12 @@ export function LedColorPreview ({
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const colorAtRef = useRef(colorAt)
   colorAtRef.current = colorAt
-  const tierRef = useRef<PreviewTier>('canvas2d')
+  const deviceRef = useRef<GpuDevice | null>(null)
+  const [renderTier, setRenderTier] = useState<PreviewTier>('canvas2d')
+  const [tierReady, setTierReady] = useState(false)
 
   useEffect(() => {
-    const canvas = canvasRef.current
-    if (canvas === null) return
     let cancelled = false
-    let device: GpuDevice | null = null
-    let redraw = (): void => {}
-
-    const paint = (): void => {
-      const cells = cellsFrom(canvas, rects, colorAtRef.current)
-      if (tierRef.current === 'webgpu' && device !== null) {
-        try {
-          drawWebGPU(canvas, device, cells)
-          return
-        } catch {
-          device.destroy()
-          device = null
-          tierRef.current = 'webgl2'
-          canvas.dataset.previewTier = 'webgl2'
-        }
-      }
-      if (tierRef.current === 'webgl2') {
-        const gl = canvas.getContext('webgl2')
-        if (gl !== null) {
-          drawWebGL2(gl, canvas, cells)
-          return
-        }
-        tierRef.current = 'canvas2d'
-        canvas.dataset.previewTier = 'canvas2d'
-      }
-      drawCanvas2D(canvas, cells)
-    }
-    redraw = paint
 
     const acquire = async (skipWebGPU: boolean): Promise<void> => {
       const gpu = (navigator as Navigator & { gpu?: GpuApi }).gpu
@@ -109,39 +82,79 @@ export function LedColorPreview ({
         opened.device?.destroy()
         return
       }
-      device?.destroy()
-      device = opened.device
-      const used: PreviewTier = tier === 'webgpu' && device !== null ? 'webgpu' : (tier === 'webgpu' ? 'webgl2' : tier)
-      tierRef.current = used
-      canvas.dataset.previewTier = used
-      if (device !== null) {
-        void device.lost.then(() => {
+      deviceRef.current?.destroy()
+      deviceRef.current = opened.device
+      const used: PreviewTier = tier === 'webgpu' && opened.device !== null ? 'webgpu' : (tier === 'webgpu' ? 'webgl2' : tier)
+      setRenderTier(used)
+      setTierReady(true)
+      if (opened.device !== null) {
+        void opened.device.lost.then(() => {
           if (cancelled) return
-          device?.destroy()
-          device = null
+          deviceRef.current?.destroy()
+          deviceRef.current = null
           void acquire(true)
         })
       }
-      paint()
     }
 
     void acquire(false)
-    const timer = window.setInterval(() => { redraw() }, 100)
+    return () => {
+      cancelled = true
+      deviceRef.current?.destroy()
+      deviceRef.current = null
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!tierReady) return
+    const canvas = canvasRef.current
+    if (canvas === null) return
+    canvas.dataset.previewTier = renderTier
+
+    let cancelled = false
+
+    const paint = (): void => {
+      const cells = cellsFrom(canvas, rects, colorAtRef.current)
+      if (renderTier === 'webgpu' && deviceRef.current !== null) {
+        try {
+          drawWebGPU(canvas, deviceRef.current, cells)
+          return
+        } catch {
+          deviceRef.current.destroy()
+          deviceRef.current = null
+          if (!cancelled) setRenderTier('webgl2')
+          return
+        }
+      }
+      if (renderTier === 'webgl2') {
+        const gl = canvas.getContext('webgl2')
+        if (gl !== null) {
+          drawWebGL2(gl, canvas, cells)
+          return
+        }
+        if (!cancelled) setRenderTier('canvas2d')
+        return
+      }
+      drawCanvas2D(canvas, cells)
+    }
+
+    paint()
+    const timer = window.setInterval(paint, 100)
     return () => {
       cancelled = true
       window.clearInterval(timer)
-      device?.destroy()
     }
-  }, [rects])
+  }, [rects, renderTier, tierReady])
 
   const safeAspect = Number.isFinite(aspectRatio) && aspectRatio > 0 ? aspectRatio : 16 / 9
 
   return (
     <canvas
+      key={renderTier}
       ref={canvasRef}
       aria-label={label}
       className="w-full rounded-lg bg-black/80"
-      data-preview-tier="pending"
+      data-preview-tier={tierReady ? renderTier : 'pending'}
       height={360}
       role="img"
       style={{ aspectRatio: String(safeAspect) }}
@@ -171,17 +184,10 @@ function cellsFrom (
       y: rect.yMin * height,
       w,
       h,
-      rgb: parseHex(colorAt(at, rects.length))
+      rgb: parsePreviewColor(colorAt(at, rects.length))
     })
   }
   return cells
-}
-
-function parseHex (hex: string): [number, number, number] {
-  const body = hex.startsWith('#') ? hex.slice(1) : hex
-  const n = Number.parseInt(body.slice(0, 6), 16)
-  if (!Number.isFinite(n)) return [0, 0, 0]
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
 }
 
 function drawCanvas2D (canvas: HTMLCanvasElement, cells: Cell[]): void {

@@ -1,6 +1,6 @@
 'use client'
 
-import { Button, Chip, Surface, Switch, Typography } from '@heroui/react'
+import { Button, Chip, Label, Surface, Switch, Typography } from '@heroui/react'
 
 import type { DeviceStatusSnapshot } from '#components/DeviceCard'
 import type { ColorControlMode } from '#lib/extension/messages'
@@ -184,12 +184,12 @@ export function PanelHero ({
               isEnabled={isEnabled}
             />
             <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center lg:justify-end">
-              <Switch isSelected={isEnabled} size="md" onChange={onTogglePower}>
+              <Switch aria-label="Aydınlatma" className="min-h-11" isSelected={isEnabled} size="md" onChange={onTogglePower}>
+                <Switch.Control>
+                  <Switch.Thumb />
+                </Switch.Control>
                 <Switch.Content>
-                  <Switch.Control>
-                    <Switch.Thumb />
-                  </Switch.Control>
-                  Aydınlatma
+                  <Label>Aydınlatma</Label>
                 </Switch.Content>
               </Switch>
               <Button

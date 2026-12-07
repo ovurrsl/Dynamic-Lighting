@@ -5,8 +5,8 @@ export interface AppConfig {
   isProduction: boolean
   logLevel: string
   /**
-   * TODO(roadmap): nothing writes Access-Control-Allow-Origin yet. Apply this
-   * list on API responses when the request Origin is one of these values.
+   * Explicit cross-origin allowlist written as exact `Access-Control-Allow-Origin`
+   * on API responses and `OPTIONS` preflights. Wildcard `*` is rejected.
    */
   corsOrigins: string[]
   security: { hsts: boolean }
@@ -77,6 +77,9 @@ export function loadConfig (env: EnvLike = process.env): AppConfig {
     errors.push((error as Error).message)
   }
 
+  if (config && config.corsOrigins.includes('*')) {
+    errors.push('CORS_ORIGINS must not contain wildcard "*"')
+  }
   if (config && config.rateLimit.max <= 0) {
     errors.push('RATE_LIMIT_MAX must be positive')
   }

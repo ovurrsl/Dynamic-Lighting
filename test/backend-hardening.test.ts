@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { GET as healthzRoute } from '#app/healthz/route'
+import { GET as healthzRoute, OPTIONS as healthzOptions } from '#app/healthz/route'
 import { GET as readyzRoute } from '#app/readyz/route'
-import { GET as notFoundRoute } from '#app/v1/[...rest]/route'
+import { GET as notFoundRoute, OPTIONS as notFoundOptions } from '#app/v1/[...rest]/route'
 import { GET as updatesRoute } from '#app/v1/updates/manifest/route'
 import { GET as versionRoute } from '#app/v1/version/route'
 import type { NextConfig } from 'next'
 import { loadConfig, resetConfigCache } from '#lib/config'
-import { clientIp } from '#lib/http'
+import { applyCorsHeaders, clientIp, corsPreflight, json } from '#lib/http'
 import { MAX_ENTRIES, checkRateLimit, resetRateLimits } from '#lib/ratelimit'
 import { resetContext } from '#lib/server'
 import { getRequest, harness } from '#test/harness'
@@ -141,4 +141,54 @@ test('app route adapters delegate to the remaining handlers', async () => {
   assert.equal((await versionRoute(getRequest('/v1/version'), undefined as never)).status, 200)
   assert.equal((await updatesRoute(getRequest('/v1/updates/manifest'), undefined as never)).status, 200)
   assert.equal((await notFoundRoute()).status, 404)
+})
+
+test('CORS_ORIGINS rejects wildcard "*" and enforces exact allowlist on API responses and OPTIONS preflight', async () => {
+  assert.throws(
+    () => loadConfig({ CORS_ORIGINS: 'https://panel.example, *' }),
+    /CORS_ORIGINS must not contain wildcard/
+  )
+
+  const allowedReq = new Request('http://localhost/healthz', {
+    headers: { origin: 'https://panel.example' }
+  })
+  const disallowedReq = new Request('http://localhost/healthz', {
+    headers: { origin: 'https://evil.example' }
+  })
+  const wildcardReq = new Request('http://localhost/healthz', {
+    headers: { origin: '*' }
+  })
+
+  // Empty allowlist stays strictly same-origin.
+  harness({ CORS_ORIGINS: '' })
+  const emptyRes = await healthzRoute(allowedReq, undefined as never)
+  assert.equal(emptyRes.headers.get('access-control-allow-origin'), null)
+  const emptyPreflight = healthzOptions(allowedReq)
+  assert.equal(emptyPreflight.status, 204)
+  assert.equal(emptyPreflight.headers.get('access-control-allow-origin'), null)
+  assert.equal(emptyPreflight.headers.get('vary'), 'Origin')
+
+  // Configured allowlist emits exact origin + Vary: Origin and blocks other origins.
+  harness({ CORS_ORIGINS: 'https://panel.example, https://other.example' })
+  const okRes = await versionRoute(allowedReq, undefined as never)
+  assert.equal(okRes.headers.get('access-control-allow-origin'), 'https://panel.example')
+  assert.match(okRes.headers.get('vary') ?? '', /\bOrigin\b/)
+
+  const blockedRes = await versionRoute(disallowedReq, undefined as never)
+  assert.equal(blockedRes.headers.get('access-control-allow-origin'), null)
+  assert.match(blockedRes.headers.get('vary') ?? '', /\bOrigin\b/)
+
+  const okPreflight = notFoundOptions(allowedReq)
+  assert.equal(okPreflight.status, 204)
+  assert.equal(okPreflight.headers.get('access-control-allow-origin'), 'https://panel.example')
+  assert.match(okPreflight.headers.get('access-control-allow-methods') ?? '', /OPTIONS/)
+  assert.equal(okPreflight.headers.get('vary'), 'Origin')
+
+  const blockedPreflight = corsPreflight(disallowedReq)
+  assert.equal(blockedPreflight.status, 204)
+  assert.equal(blockedPreflight.headers.get('access-control-allow-origin'), null)
+
+  // Even direct helper calls never emit wildcard '*'.
+  const wildRes = applyCorsHeaders(wildcardReq, json({ ok: true }), ['*'])
+  assert.equal(wildRes.headers.get('access-control-allow-origin'), null)
 })

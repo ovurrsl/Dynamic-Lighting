@@ -1,5 +1,7 @@
 import type { ZodError } from 'zod'
 
+import { getContext } from '#lib/server'
+
 /**
  * Response helpers, so every endpoint answers in one shape.
  *
@@ -83,25 +85,87 @@ export function clientIp (request: Request, options: ClientIpOptions): string {
   return parts[index] ?? 'unknown'
 }
 
+function configuredCorsOrigins (): readonly string[] {
+  try {
+    return getContext().config.corsOrigins
+  } catch {
+    return []
+  }
+}
+
+function appendVary (headers: Headers, token: string): void {
+  const existing = headers.get('vary')
+  if (existing === null || existing.trim() === '') {
+    headers.set('vary', token)
+    return
+  }
+  const parts = existing.split(',').map((item) => item.trim().toLowerCase())
+  if (!parts.includes(token.toLowerCase())) {
+    headers.append('vary', token)
+  }
+}
+
+/**
+ * Applies explicit CORS allowlist headers when `CORS_ORIGINS` is configured.
+ * Empty allowlist remains same-origin; `*` is never emitted.
+ */
+export function applyCorsHeaders (
+  request: Request | undefined,
+  response: Response,
+  allowedOrigins: readonly string[] = configuredCorsOrigins()
+): Response {
+  if (allowedOrigins.length === 0) return response
+
+  appendVary(response.headers, 'Origin')
+  const origin = request?.headers.get('origin')
+  if (origin !== null && origin !== undefined && origin !== '*' && allowedOrigins.includes(origin)) {
+    response.headers.set('access-control-allow-origin', origin)
+  }
+  return response
+}
+
+/**
+ * Handles CORS preflight (`OPTIONS`) requests using the configured allowlist.
+ */
+export function corsPreflight (
+  request: Request,
+  methods = 'GET, HEAD, OPTIONS',
+  allowedOrigins: readonly string[] = configuredCorsOrigins()
+): Response {
+  const headers = new Headers({
+    'cache-control': 'no-store, max-age=0',
+    vary: 'Origin'
+  })
+  const origin = request.headers.get('origin')
+  if (origin !== null && origin !== '*' && allowedOrigins.includes(origin)) {
+    headers.set('access-control-allow-origin', origin)
+    headers.set('access-control-allow-methods', methods)
+    headers.set('access-control-allow-headers', 'Content-Type, Accept')
+    headers.set('access-control-max-age', '600')
+  }
+  return new Response(null, { status: 204, headers })
+}
+
 /**
  * Wraps a handler so an unexpected throw becomes a logged 500 with an opaque
- * body, never a stack trace on the wire.
+ * body, never a stack trace on the wire, and applies configured CORS headers.
  */
-export function withErrorHandling<C> (
+export function withErrorHandling<C = unknown> (
   handler: (request: Request, context: C) => Promise<Response>
 ) {
-  return async (request: Request, context: C): Promise<Response> => {
+  return async (request?: Request, context?: C): Promise<Response> => {
     try {
-      return await handler(request, context)
+      const response = await handler(request as Request, context as C)
+      return applyCorsHeaders(request, response)
     } catch (error) {
       console.error(JSON.stringify({
         level: 'error',
         msg: 'request failed',
-        url: request.url,
-        method: request.method,
+        url: request?.url ?? 'unknown',
+        method: request?.method ?? 'unknown',
         err: error instanceof Error ? { message: error.message, stack: error.stack } : String(error)
       }))
-      return apiError(500, 'internal_error')
+      return applyCorsHeaders(request, apiError(500, 'internal_error'))
     }
   }
 }

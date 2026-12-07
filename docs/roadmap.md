@@ -3,7 +3,7 @@
 Bu belge AmbiFlux için **yönetici plandır**. Ajanlar (Antigravity, Cursor, bulut ajanları) ve insanlar işi buradaki sıraya göre seçer. Bir talimat dosyası veya issue bu belgeyle çelişirse bu belge geçerlidir; çelişki issue’da raporlanır.
 
 - Son güncelleme: 7 Aralık 2026 (Europe/Istanbul), dal `cursor/review-fixes-c4a8` (PR #14). P1.10, NPU çıkarımının GPU’yu yüklememesi için netleştirildi.
-- Kodda henüz bağlı olmayan ama silinmeyen parçalar `TODO(roadmap):` ile işaretlidir. Bugün üç yer var: `lib/config.ts` (CORS), `lib/engine/dither.ts` (8-bit dither), `extension/src/firefox-background.ts` (Firefox arka plan yakalama yok).
+- Kodda henüz bağlı olmayan ama silinmeyen parçalar `TODO(roadmap):` ile işaretlidir. Bugün iki yer var: `lib/engine/dither.ts` (8-bit dither) ve `extension/src/firefox-background.ts` (Firefox arka plan yakalama yok). `lib/config.ts` CORS kararı P0.3’te uygulandı.
 
 ## Nasıl okunur
 
@@ -41,7 +41,7 @@ Bu kararlar her maddede geçerlidir. Bir madde bunlarla çelişiyorsa madde yanl
 | İçerik sınıfı | Kapalı bayrak; model yoksa sezgisel, varsa `onnxruntime-web` | `docs/content-model.md`, `lib/content-onnx.ts` |
 | Firmware | ESP32-S3, 1273 bayt RX tamponu, 16-bit zamansal dither, GRB | `AmbiFluxSerialAfx/AmbiFluxSerialAfx.ino` |
 | Güvenlik başlıkları | `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, nonce’lu katı **CSP** (`proxy.ts` + `lib/security-headers.ts`) ve isteğe bağlı **HSTS** (`SECURITY_HSTS=1`) | `next.config.ts`, `proxy.ts`, `lib/security-headers.ts` |
-| CORS | `CORS_ORIGINS` okunuyor, **hiçbir yanıta yazılmıyor** | `lib/config.ts` |
+| CORS | Uygulandı: `CORS_ORIGINS` exact liste olarak API yanıtlarında (`Vary: Origin`) ve `OPTIONS` ön uçuşunda uygulanıyor; boş liste same-origin kalır, `*` reddedilir | `lib/config.ts`, `lib/http.ts`, `app/**/route.ts` |
 | Wi-Fi / WebSocket taşıma | **Yok** | kodda `WebSocket` geçmiyor |
 | Tesla’ya özel kod | **Yok** (UA tespiti, yetenek tablosu yok) | kodda `Tesla` geçmiyor |
 | Testler | 432/432 geçti (Antigravity, Node 22.14) | issue #16 |

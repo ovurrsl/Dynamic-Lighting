@@ -25,6 +25,7 @@ export interface ArrivalSnapshot {
   fps: number
   /** Percentiles of the inter-arrival in the window, ms; 0 with fewer than two arrivals. */
   p50: number
+  p95: number
   p99: number
   max: number
   /** Arrivals in the window. */
@@ -44,6 +45,7 @@ export interface ArrivalMeter {
 
 export interface ValueSnapshot {
   p50: number
+  p95: number
   p99: number
   max: number
   samples: number
@@ -69,12 +71,12 @@ export function createValueMeter (capacity = 256): ValueMeter {
       if (size < capacity) size++
     },
     snapshot (): ValueSnapshot {
-      if (size === 0) return { p50: 0, p99: 0, max: 0, samples: 0 }
+      if (size === 0) return { p50: 0, p95: 0, p99: 0, max: 0, samples: 0 }
       const sorted = scratch.subarray(0, size)
       sorted.set(values.subarray(0, size))
       sorted.sort()
       const at = (q: number): number => sorted[Math.min(size - 1, Math.floor(q * size))] as number
-      return { p50: at(0.5), p99: at(0.99), max: sorted[size - 1] as number, samples: size }
+      return { p50: at(0.5), p95: at(0.95), p99: at(0.99), max: sorted[size - 1] as number, samples: size }
     },
     reset (): void {
       head = 0
@@ -126,7 +128,7 @@ export function createArrivalMeter (options: ArrivalMeterOptions = {}): ArrivalM
         previous = t
         n++
       }
-      if (n < 2) return { fps: 0, p50: 0, p99: 0, max: 0, samples: n, gaps, total }
+      if (n < 2) return { fps: 0, p50: 0, p95: 0, p99: 0, max: 0, samples: n, gaps, total }
 
       const intervals = scratch.subarray(0, n - 1)
       intervals.sort()
@@ -134,6 +136,7 @@ export function createArrivalMeter (options: ArrivalMeterOptions = {}): ArrivalM
       return {
         fps: newest > oldest ? (n - 1) / (newest - oldest) * 1000 : 0,
         p50: at(0.5),
+        p95: at(0.95),
         p99: at(0.99),
         max: intervals[n - 2] as number,
         samples: n,
@@ -147,6 +150,59 @@ export function createArrivalMeter (options: ArrivalMeterOptions = {}): ArrivalM
       total = 0
       gaps = 0
       last = null
+    }
+  }
+}
+
+export interface LatencySnapshot {
+  latencyP50Ms: number
+  latencyP95Ms: number
+  latencyMaxMs: number
+  jitterMs: number
+  outputFps: number
+  samples: number
+}
+
+export interface LatencyTracker {
+  recordLatency (ms: number): void
+  recordOutput (now: number): void
+  snapshot (now: number): LatencySnapshot
+  reset (): void
+}
+
+/**
+ * Tracks capture-to-wire latency percentiles (`p50`/`p95`) alongside frame
+ * interval jitter (`p95 - p50` inter-arrival spread).
+ */
+export function createLatencyTracker (capacity = 256): LatencyTracker {
+  const values = createValueMeter(capacity)
+  const arrivals = createArrivalMeter({
+    windowMs: 2000,
+    gapMs: 50,
+    capacity: Math.max(capacity, 2)
+  })
+  return {
+    recordLatency (ms: number): void {
+      if (Number.isFinite(ms) && ms >= 0) values.add(ms)
+    },
+    recordOutput (now: number): void {
+      arrivals.mark(now)
+    },
+    snapshot (now: number): LatencySnapshot {
+      const v = values.snapshot()
+      const a = arrivals.snapshot(now)
+      return {
+        latencyP50Ms: v.p50,
+        latencyP95Ms: v.p95,
+        latencyMaxMs: v.max,
+        jitterMs: Math.max(0, a.p95 - a.p50),
+        outputFps: a.fps,
+        samples: v.samples
+      }
+    },
+    reset (): void {
+      values.reset()
+      arrivals.reset()
     }
   }
 }

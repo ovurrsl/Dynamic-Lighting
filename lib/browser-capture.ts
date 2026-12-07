@@ -7,7 +7,7 @@ import { createColorOrder, type ColorOrderStage } from '#lib/engine/order'
 import { HEADER_SIZE, encodeAfx, frameSize } from '#lib/engine/protocol'
 import { createSampler, type SampleMode, type Sampler } from '#lib/engine/sample'
 import { createSmoother, type Smoother } from '#lib/engine/smooth'
-import { createArrivalMeter } from '#lib/engine/stats'
+import { createArrivalMeter, createLatencyTracker } from '#lib/engine/stats'
 import { createFrameHealth, type FrameProblem } from '#lib/capture-health'
 import { NO_BORDER, allocLedColors, fillLedColors, type Border, type LedColors, type LedRect } from '#lib/engine/types'
 
@@ -15,9 +15,12 @@ export const CAPTURE_GRID_W = 128
 export const CAPTURE_GRID_H = 72
 
 const OUTPUT_HZ = 120
+const MIN_TARGET_OUTPUT_HZ = 15
+const MAX_TARGET_OUTPUT_HZ = 120
 const TICK_MS = 4
 const FALLBACK_CAPTURE_MS = 16
 const PREVIEW_INTERVAL_MS = 66
+const CLASSIFY_SAMPLE_INTERVAL_MS = 1500
 
 const HEX_BYTES: readonly string[] = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, '0'))
 
@@ -45,9 +48,11 @@ export interface BrowserCaptureTickResult {
 
 export interface BrowserCapturePipeline {
   readonly leds: number
+  readonly targetOutputHz: number
   processRgba (rgba: Uint8ClampedArray | Uint8Array, now?: number): void
   tick (now?: number): BrowserCaptureTickResult | null
   setConfig (config: EngineConfig): void
+  setTargetOutputHz (hz: number): void
   setBrightness (pct: number): void
   setEnabled (on: boolean): void
   setSolidLinear (linear: readonly [number, number, number] | null): void
@@ -72,7 +77,17 @@ interface PipelineStages {
   wirePayload: Uint8Array
 }
 
-function buildSmoother (config: EngineConfig, leds: number, clock: () => number): Smoother {
+function clampOutputHz (hz: number): number {
+  if (!Number.isFinite(hz)) return OUTPUT_HZ
+  return Math.max(MIN_TARGET_OUTPUT_HZ, Math.min(MAX_TARGET_OUTPUT_HZ, Math.round(hz)))
+}
+
+function buildSmoother (
+  config: EngineConfig,
+  leds: number,
+  clock: () => number,
+  outputHz = OUTPUT_HZ
+): Smoother {
   const sc = config.smoothing
   const mode = sc?.mode ?? 'asymmetric'
   const settlingMs = sc?.settlingMs
@@ -82,14 +97,14 @@ function buildSmoother (config: EngineConfig, leds: number, clock: () => number)
       return createSmoother({
         mode: 'linear',
         count: leds,
-        outputHz: OUTPUT_HZ,
+        outputHz,
         ...(settlingMs === undefined ? {} : { settlingMs })
       }, clock)
     case 'decay':
       return createSmoother({
         mode: 'decay',
         count: leds,
-        outputHz: OUTPUT_HZ,
+        outputHz,
         ...(settlingMs === undefined ? {} : { settlingMs }),
         ...(decay === undefined ? {} : { decay })
       }, clock)
@@ -97,7 +112,7 @@ function buildSmoother (config: EngineConfig, leds: number, clock: () => number)
       return createSmoother({
         mode: 'asymmetric',
         count: leds,
-        outputHz: OUTPUT_HZ
+        outputHz
       }, clock)
   }
 }
@@ -115,7 +130,11 @@ function borderOptionsChanged (a: BorderConfig | undefined, b: BorderConfig | un
   return a?.mode !== b?.mode || a?.threshold !== b?.threshold || a?.blurRemovePx !== b?.blurRemovePx
 }
 
-function buildStages (config: EngineConfig, clock: () => number): PipelineStages {
+function buildStages (
+  config: EngineConfig,
+  clock: () => number,
+  outputHz = OUTPUT_HZ
+): PipelineStages {
   const layout = resolveLayout(config)
   const leds = layout.length
   const wire = new Uint8Array(frameSize('Afx', leds))
@@ -130,7 +149,7 @@ function buildStages (config: EngineConfig, clock: () => number): PipelineStages
       order: config.colorOrder.order,
       ...(config.colorOrder.overrides === undefined ? {} : { overrides: config.colorOrder.overrides })
     }),
-    smoother: buildSmoother(config, leds, clock),
+    smoother: buildSmoother(config, leds, clock, outputHz),
     dither16: config.smoothing?.dither !== false,
     captureColors: allocLedColors(leds),
     target: allocLedColors(leds),
@@ -172,7 +191,8 @@ export function createBrowserCapturePipeline (
   const decoder = createRgbaDecoder(CAPTURE_GRID_W, CAPTURE_GRID_H)
   const grid = allocLinearGrid(CAPTURE_GRID_W, CAPTURE_GRID_H)
 
-  let stages = buildStages(initialConfig, clock)
+  let targetOutputHz = OUTPUT_HZ
+  let stages = buildStages(initialConfig, clock, targetOutputHz)
   let detector = buildBorderDetector(initialConfig.border, clock)
   let border: Readonly<Border> = NO_BORDER
   let brightnessPct = 100
@@ -206,6 +226,10 @@ export function createBrowserCapturePipeline (
   return {
     get leds (): number {
       return stages.leds
+    },
+
+    get targetOutputHz (): number {
+      return targetOutputHz
     },
 
     processRgba (rgba: Uint8ClampedArray | Uint8Array, now?: number): void {
@@ -251,7 +275,7 @@ export function createBrowserCapturePipeline (
     },
 
     setConfig (nextConfig: EngineConfig): void {
-      const next = buildStages(nextConfig, clock)
+      const next = buildStages(nextConfig, clock, targetOutputHz)
       let nextDetector = detector
       let nextBorder = border
       if (borderOptionsChanged(stages.config.border, nextConfig.border)) {
@@ -274,6 +298,16 @@ export function createBrowserCapturePipeline (
         if (enabled && solidLinear === null) {
           pushCaptureTarget(clock())
         }
+      }
+    },
+
+    setTargetOutputHz (hz: number): void {
+      const nextHz = clampOutputHz(hz)
+      if (nextHz === targetOutputHz) return
+      targetOutputHz = nextHz
+      stages.smoother = buildSmoother(stages.config, stages.leds, clock, targetOutputHz)
+      if (hasCaptureFrame && enabled && solidLinear === null) {
+        pushCaptureTarget(clock())
       }
     },
 
@@ -317,10 +351,19 @@ export function isDisplayCaptureSupported (): boolean {
   return typeof nav?.mediaDevices?.getDisplayMedia === 'function'
 }
 
+export interface CaptureTelemetry {
+  latencyP50Ms: number
+  latencyP95Ms: number
+  jitterMs: number
+  outputFps: number
+  targetOutputHz: number
+}
+
 export interface BrowserCaptureFrame {
   previewHex: string
   fps: number
   wireFrame: Uint8Array
+  telemetry?: CaptureTelemetry
 }
 
 export interface BrowserCaptureStartResult {
@@ -336,6 +379,7 @@ export interface BrowserCaptureOptions {
   solidLinear?: readonly [number, number, number] | null
   onFrame?: (frame: BrowserCaptureFrame) => void
   onWireFrame?: (wireFrame: Uint8Array) => void
+  onStream?: (stream: MediaStream | null) => void
   onEnded?: () => void
   onError?: (error: string) => void
   /**
@@ -344,7 +388,7 @@ export interface BrowserCaptureOptions {
    * Picking the whole monitor again is the recovery. This is not a native helper.
    */
   onNeedsRepick?: (reason: FrameProblem | 'muted' | null) => void
-  /** About twice a second, the latest 128×72 frame, for an optional classifier. */
+  /** Periodically emits the latest 128×72 frame for an optional classifier. */
   onSample?: (rgba: Uint8ClampedArray, width: number, height: number) => void
 }
 
@@ -352,7 +396,9 @@ export interface BrowserCapture {
   start (): Promise<BrowserCaptureStartResult>
   stop (): void
   isRunning (): boolean
+  getStream (): MediaStream | null
   setConfig (config: EngineConfig): void
+  setTargetOutputHz (hz: number): void
   setBrightness (pct: number): void
   setEnabled (on: boolean): void
   setSolidLinear (linear: readonly [number, number, number] | null): void
@@ -411,6 +457,7 @@ export function createBrowserCapture (options: BrowserCaptureOptions): BrowserCa
   if (options.solidLinear !== undefined) pipeline.setSolidLinear(options.solidLinear)
 
   const outputs = createArrivalMeter({ windowMs: 2000, gapMs: 50 })
+  const latency = createLatencyTracker(256)
 
   let running = false
   let generation = 0
@@ -423,6 +470,7 @@ export function createBrowserCapture (options: BrowserCaptureOptions): BrowserCa
   let frameWorker: Worker | null = null
   let lastSampleAt = -Infinity
   let lastUiEmitAt = -Infinity
+  let pendingCaptureAt: number | null = null
   let forceUiEmit = true
 
   const clearResources = (): void => {
@@ -454,12 +502,13 @@ export function createBrowserCapture (options: BrowserCaptureOptions): BrowserCa
         try { track.stop() } catch { /* ignore */ }
       }
       stream = null
+      options.onStream?.(null)
     }
   }
 
   const maybeSample = (rgba: Uint8ClampedArray, now: number): void => {
     if (options.onSample === undefined) return
-    if (now - lastSampleAt < 2000) return
+    if (now - lastSampleAt < CLASSIFY_SAMPLE_INTERVAL_MS) return
     lastSampleAt = now
     options.onSample(rgba, CAPTURE_GRID_W, CAPTURE_GRID_H)
   }
@@ -469,6 +518,11 @@ export function createBrowserCapture (options: BrowserCaptureOptions): BrowserCa
     const emitted = pipeline.tick(now)
     if (emitted === null) return
     outputs.mark(now)
+    latency.recordOutput(now)
+    if (pendingCaptureAt !== null) {
+      latency.recordLatency(Math.max(0, now - pendingCaptureAt))
+      pendingCaptureAt = null
+    }
     options.onWireFrame?.(emitted.wireFrame)
     // A hidden tab still drives the strip. The panel preview waits until it is visible.
     if (isDocumentHidden()) return
@@ -476,10 +530,18 @@ export function createBrowserCapture (options: BrowserCaptureOptions): BrowserCa
       lastUiEmitAt = now
       forceUiEmit = false
       const fps = outputs.snapshot(now).fps
+      const latSnap = latency.snapshot(now)
       options.onFrame?.({
         previewHex: emitted.previewHex,
         fps,
-        wireFrame: emitted.wireFrame
+        wireFrame: emitted.wireFrame,
+        telemetry: {
+          latencyP50Ms: latSnap.latencyP50Ms,
+          latencyP95Ms: latSnap.latencyP95Ms,
+          jitterMs: latSnap.jitterMs,
+          outputFps: fps,
+          targetOutputHz: pipeline.targetOutputHz
+        }
       })
     }
   }
@@ -489,6 +551,7 @@ export function createBrowserCapture (options: BrowserCaptureOptions): BrowserCa
     try {
       ctx.drawImage(video, 0, 0, CAPTURE_GRID_W, CAPTURE_GRID_H)
       const image = ctx.getImageData(0, 0, CAPTURE_GRID_W, CAPTURE_GRID_H)
+      pendingCaptureAt = now
       pipeline.processRgba(image.data, now)
       emitTick(now)
       maybeSample(image.data, now)
@@ -503,15 +566,28 @@ export function createBrowserCapture (options: BrowserCaptureOptions): BrowserCa
     const wasRunning = running || stream !== null
     generation++
     running = false
+    pendingCaptureAt = null
     clearResources()
     outputs.reset()
+    latency.reset()
     lastUiEmitAt = -Infinity
     forceUiEmit = true
     if (emitBlackout && wasRunning) {
       const wireFrame = pipeline.blackoutFrame()
       const previewHex = '000000'.repeat(pipeline.leds)
       options.onWireFrame?.(wireFrame)
-      options.onFrame?.({ previewHex, fps: 0, wireFrame })
+      options.onFrame?.({
+        previewHex,
+        fps: 0,
+        wireFrame,
+        telemetry: {
+          latencyP50Ms: 0,
+          latencyP95Ms: 0,
+          jitterMs: 0,
+          outputFps: 0,
+          targetOutputHz: pipeline.targetOutputHz
+        }
+      })
     }
   }
 
@@ -555,9 +631,12 @@ export function createBrowserCapture (options: BrowserCaptureOptions): BrowserCa
 
       stream = acquired
       outputs.reset()
+      latency.reset()
+      pendingCaptureAt = null
       lastUiEmitAt = -Infinity
       forceUiEmit = true
       running = true
+      options.onStream?.(acquired)
 
       track.addEventListener('ended', () => {
         if (gen !== generation || !running) return
@@ -582,6 +661,7 @@ export function createBrowserCapture (options: BrowserCaptureOptions): BrowserCa
           if (event.data.type === 'frame' && event.data.rgba !== undefined) {
             const rgba = new Uint8ClampedArray(event.data.rgba)
             const now = clock()
+            pendingCaptureAt = now
             pipeline.processRgba(rgba, now)
             emitTick(now)
             maybeSample(rgba, now)
@@ -654,8 +734,17 @@ export function createBrowserCapture (options: BrowserCaptureOptions): BrowserCa
       return running
     },
 
+    getStream (): MediaStream | null {
+      return stream
+    },
+
     setConfig (config: EngineConfig): void {
       pipeline.setConfig(config)
+      forceUiEmit = true
+    },
+
+    setTargetOutputHz (hz: number): void {
+      pipeline.setTargetOutputHz(hz)
       forceUiEmit = true
     },
 

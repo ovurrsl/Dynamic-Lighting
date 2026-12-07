@@ -1,7 +1,7 @@
 import { resolveLayout, type EngineConfig } from '#lib/engine/config'
 import { createColorOrder } from '#lib/engine/order'
 import { HEADER_SIZE, encodeAfx, frameSize } from '#lib/engine/protocol'
-import { REFERENCE_STRIP_SHOW_MS, createSerialWriter, type SerialWriter } from '#lib/engine/serial'
+import { REFERENCE_STRIP_SHOW_MS, createSerialWriter, type SerialWriter, type SerialWriterStats } from '#lib/engine/serial'
 import { allocLedColors } from '#lib/engine/types'
 import { encodeLinear16 } from '#lib/light'
 
@@ -92,6 +92,7 @@ export function buildSolidAfxFrame (
 
 export interface DirectSerialLink {
   snapshot (): DirectSerialSnapshot
+  writerStats (): SerialWriterStats | null
   subscribe (listener: (snap: DirectSerialSnapshot) => void): () => void
   refreshPaired (): Promise<void>
   connect (requestNew?: boolean): Promise<boolean>
@@ -253,6 +254,7 @@ export function createDirectSerialLink (): DirectSerialLink {
 
   return {
     snapshot,
+    writerStats: () => writer?.stats() ?? null,
     subscribe,
     refreshPaired,
     connect,

@@ -402,7 +402,7 @@ test('the window forgets old arrivals; gaps and total are for ever; reset clears
 
 test('the value meter reports percentiles over its ring and forgets the oldest values', () => {
   const meter = createValueMeter(100)
-  assert.deepEqual(meter.snapshot(), { p50: 0, p99: 0, max: 0, samples: 0 })
+  assert.deepEqual(meter.snapshot(), { p50: 0, p95: 0, p99: 0, max: 0, samples: 0 })
   for (let v = 1; v <= 100; v++) meter.add(v)
   let s = meter.snapshot()
   assert.equal(s.samples, 100)

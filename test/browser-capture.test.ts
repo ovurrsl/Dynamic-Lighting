@@ -373,4 +373,61 @@ describe('browser-capture', () => {
     assert.equal(trackStopped, true)
     assert.equal(uiFrames[uiFrames.length - 1], '000000000000')
   })
+
+  it('paces ticks according to setTargetOutputHz and emits telemetry + stream lifecycle', async () => {
+    let now = 0
+    const pipeline = createBrowserCapturePipeline(DEFAULT_ENGINE_CONFIG, () => now)
+    assert.equal(pipeline.targetOutputHz, 120)
+    pipeline.setTargetOutputHz(30)
+    assert.equal(pipeline.targetOutputHz, 30)
+    pipeline.processRgba(makeSolidRgba(10, 20, 30), now)
+    assert.ok(pipeline.tick(now) !== null)
+    // At 30 Hz (~33.3 ms period), 16 ms later should still be paced out.
+    now += 16
+    assert.equal(pipeline.tick(now), null)
+    now += 20
+    assert.ok(pipeline.tick(now) !== null)
+
+    const streamEvents: Array<unknown> = []
+    const telemetryFrames: Array<number> = []
+    const posted: { handler: ((event: MessageEvent) => void) | null } = { handler: null }
+    const fakeStream = {
+      getVideoTracks: () => [{ stop: () => {}, addEventListener: () => {} }],
+      getTracks: () => [{ stop: () => {}, addEventListener: () => {} }]
+    }
+    Object.defineProperty(globalThis, 'document', { value: { hidden: false }, configurable: true })
+    Object.defineProperty(globalThis, 'OffscreenCanvas', { value: class {}, configurable: true })
+    Object.defineProperty(globalThis, 'MediaStreamTrackProcessor', {
+      value: class { readonly readable = {} },
+      configurable: true
+    })
+    Object.defineProperty(globalThis, 'Worker', {
+      value: class {
+        set onmessage (h: ((event: MessageEvent) => void) | null) { posted.handler = h }
+        postMessage () {}
+        terminate () {}
+      },
+      configurable: true
+    })
+    Object.defineProperty(globalThis, 'navigator', {
+      value: { mediaDevices: { getDisplayMedia: async () => fakeStream } },
+      configurable: true
+    })
+
+    const cap = createBrowserCapture({
+      config: DEFAULT_ENGINE_CONFIG,
+      onStream: (s) => { streamEvents.push(s) },
+      onFrame: (f) => { if (f.telemetry !== undefined) telemetryFrames.push(f.telemetry.targetOutputHz) }
+    })
+    cap.setTargetOutputHz(60)
+    const started = await cap.start()
+    assert.equal(started.ok, true)
+    assert.equal(cap.getStream(), fakeStream)
+    posted.handler?.({ data: { type: 'frame', rgba: makeSolidRgba(255, 0, 0).buffer } } as MessageEvent)
+    assert.ok(telemetryFrames.includes(60))
+    cap.stop()
+    assert.equal(cap.getStream(), null)
+    assert.equal(streamEvents[0], fakeStream)
+    assert.equal(streamEvents[streamEvents.length - 1], null)
+  })
 })

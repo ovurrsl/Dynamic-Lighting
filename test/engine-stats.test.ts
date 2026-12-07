@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { createArrivalMeter, createValueMeter } from '#lib/engine/stats'
+import { createArrivalMeter, createLatencyTracker, createValueMeter } from '#lib/engine/stats'
 
 test('createArrivalMeter returns finite fps 0 when arrivals share the same timestamp (newest === oldest)', () => {
   const meter = createArrivalMeter()
@@ -36,6 +36,7 @@ test('createArrivalMeter computes rate, percentiles, gaps and window eviction', 
   assert.equal(snap.total, 4)
   assert.equal(snap.gaps, 1)
   assert.equal(snap.p50, 10)
+  assert.equal(snap.p95, 40)
   assert.equal(snap.p99, 40)
   assert.equal(snap.max, 40)
   assert.equal(snap.fps, 3 / 60 * 1000)
@@ -49,7 +50,32 @@ test('createArrivalMeter computes rate, percentiles, gaps and window eviction', 
 
   meter.reset()
   const resetSnap = meter.snapshot(2000)
-  assert.deepEqual(resetSnap, { fps: 0, p50: 0, p99: 0, max: 0, samples: 0, gaps: 0, total: 0 })
+  assert.deepEqual(resetSnap, { fps: 0, p50: 0, p95: 0, p99: 0, max: 0, samples: 0, gaps: 0, total: 0 })
+})
+
+test('createLatencyTracker tracks latency p50/p95/max and output interval jitter', () => {
+  const tracker = createLatencyTracker(16)
+  for (let i = 0; i < 20; i++) {
+    tracker.recordLatency(i === 19 ? 25 : 4)
+    tracker.recordOutput(1000 + i * (i === 19 ? 20 : 10))
+  }
+  const snap = tracker.snapshot(1220)
+  assert.equal(snap.samples, 16)
+  assert.equal(snap.latencyP50Ms, 4)
+  assert.equal(snap.latencyP95Ms, 25)
+  assert.equal(snap.latencyMaxMs, 25)
+  assert.ok(snap.jitterMs > 0)
+  assert.ok(snap.outputFps > 0)
+
+  tracker.reset()
+  assert.deepEqual(tracker.snapshot(1220), {
+    latencyP50Ms: 0,
+    latencyP95Ms: 0,
+    latencyMaxMs: 0,
+    jitterMs: 0,
+    outputFps: 0,
+    samples: 0
+  })
 })
 
 test('createArrivalMeter and createValueMeter reject invalid options', () => {

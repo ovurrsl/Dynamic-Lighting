@@ -367,6 +367,11 @@ interface TrackProcessor {
   readable: ReadableStream<VideoFrame>
 }
 
+function isDocumentHidden (): boolean {
+  const doc = (globalThis as { document?: { hidden?: boolean } }).document
+  return doc?.hidden === true
+}
+
 function openFrameWorker (track: MediaStreamTrack): Worker | null {
   if (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined') return null
   const Processor = (globalThis as { MediaStreamTrackProcessor?: new (init: { track: MediaStreamTrack }) => TrackProcessor }).MediaStreamTrackProcessor
@@ -465,7 +470,8 @@ export function createBrowserCapture (options: BrowserCaptureOptions): BrowserCa
     if (emitted === null) return
     outputs.mark(now)
     options.onWireFrame?.(emitted.wireFrame)
-    // Sampling is driven by new pictures, not by this smoother tick.
+    // A hidden tab still drives the strip. The panel preview waits until it is visible.
+    if (isDocumentHidden()) return
     if (forceUiEmit || now - lastUiEmitAt >= PREVIEW_INTERVAL_MS) {
       lastUiEmitAt = now
       forceUiEmit = false
@@ -547,24 +553,7 @@ export function createBrowserCapture (options: BrowserCaptureOptions): BrowserCa
         return { ok: false, error: 'Seçilen kaynakta video akışı bulunamadı.' }
       }
 
-      const canvas = document.createElement('canvas')
-      canvas.width = CAPTURE_GRID_W
-      canvas.height = CAPTURE_GRID_H
-      const context = canvas.getContext('2d', { willReadFrequently: true })
-      if (context === null) {
-        for (const t of acquired.getTracks()) t.stop()
-        return { ok: false, error: '2D canvas bağlamı oluşturulamadı.' }
-      }
-
-      const videoEl = document.createElement('video') as VideoWithRvfc
-      videoEl.muted = true
-      videoEl.playsInline = true
-      videoEl.autoplay = true
-      videoEl.srcObject = acquired
-
       stream = acquired
-      video = videoEl
-      ctx = context
       outputs.reset()
       lastUiEmitAt = -Infinity
       forceUiEmit = true
@@ -605,6 +594,21 @@ export function createBrowserCapture (options: BrowserCaptureOptions): BrowserCa
           }
         }
       } else {
+        const canvas = document.createElement('canvas')
+        canvas.width = CAPTURE_GRID_W
+        canvas.height = CAPTURE_GRID_H
+        const context = canvas.getContext('2d', { willReadFrequently: true })
+        if (context === null) {
+          stopInternal(false)
+          return { ok: false, error: '2D canvas bağlamı oluşturulamadı.' }
+        }
+        const videoEl = document.createElement('video') as VideoWithRvfc
+        videoEl.muted = true
+        videoEl.playsInline = true
+        videoEl.autoplay = true
+        videoEl.srcObject = acquired
+        video = videoEl
+        ctx = context
         try {
           await videoEl.play()
         } catch {

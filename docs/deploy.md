@@ -47,6 +47,7 @@ Adlar `.env.example` ve `.env.local.example` içinde birebir aynıdır.
 | `CLIENT_IP_HOPS` | Sağdan kaç vekil güvenilir. `1` en yakın vekildir |
 | `CORS_ORIGINS` | Virgülle ek origin. Boşsa same-origin |
 | `AMBIFLUX_EXTENSION_ORIGINS` | Eklenti derlemesine eklenecek panel kökenleri. Boşsa yalnız localhost:3000 |
+| `NEXT_PUBLIC_SITE_URL` | Sitemap ve ajan keşfi. Boşsa `http://localhost:3000` |
 | `LOG_LEVEL` | `debug` veya `info` |
 
 `NEXT_PUBLIC_` ile gizli bir ad kullanmayın. Yapılandırma bunu reddeder.

@@ -1,15 +1,41 @@
 import type { Metadata, Viewport } from 'next'
 
+import { SiteFooter } from '#components/SiteFooter'
+import {
+  buildHomepageJsonLd,
+  SITE_DESCRIPTION,
+  SITE_NAME,
+  SITE_TITLE,
+  SITE_URL
+} from '#data/site'
+
 import './styles.css'
 
 export const metadata: Metadata = {
-  title: 'AmbiFlux',
-  description: 'Ekranı takip eden monitör arkası ambilight kontrol paneli'
+  metadataBase: new URL(SITE_URL),
+  title: {
+    default: SITE_TITLE,
+    template: `%s | ${SITE_NAME}`
+  },
+  description: SITE_DESCRIPTION,
+  alternates: {
+    canonical: '/'
+  },
+  openGraph: {
+    type: 'website',
+    url: SITE_URL,
+    siteName: SITE_NAME,
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+    locale: 'tr_TR'
+  }
 }
 
 export const viewport: Viewport = {
   colorScheme: 'dark'
 }
+
+const HOMEPAGE_JSON_LD = JSON.stringify(buildHomepageJsonLd()).replace(/</g, '\\u003c')
 
 /**
  * Replaces the Vite index.html.
@@ -22,7 +48,16 @@ export const viewport: Viewport = {
 export default function RootLayout ({ children }: { children: React.ReactNode }) {
   return (
     <html lang="tr" className="dark" data-theme="dark">
-      <body className="bg-background text-foreground">{children}</body>
+      <body className="bg-background text-foreground">
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: HOMEPAGE_JSON_LD }}
+        />
+        <div className="flex min-h-dvh flex-col">
+          <div className="flex-1">{children}</div>
+          <SiteFooter />
+        </div>
+      </body>
     </html>
   )
 }

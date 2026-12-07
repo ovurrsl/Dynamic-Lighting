@@ -24,6 +24,7 @@ test('.env.example and .env.local.example list the same variable names', () => {
     'CLIENT_IP_HOPS',
     'CORS_ORIGINS',
     'LOG_LEVEL',
+    'NEXT_PUBLIC_SITE_URL',
     'RATE_LIMIT_MAX',
     'RATE_LIMIT_WINDOW_MS'
   ])

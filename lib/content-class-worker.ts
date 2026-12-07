@@ -2,14 +2,21 @@ import {
   analyzeScene,
   heuristicModel,
   type ContentAnalysis,
+  type ContentModel,
   type SceneSignals
 } from '#lib/content-class'
 import type { InferenceBackend } from '#lib/content-policy'
+import {
+  createWebNnNpuModel,
+  probeWebNnNpuDetailed,
+  type WebNnProbeReason
+} from '#lib/content-webnn'
 
 /**
- * Classifies a downscaled frame off the page thread. Prefers WebNN NPU then
- * WASM when `/models/content.onnx` exists; otherwise falls back to the local
- * heuristic so GPU load stays ~0% unless WebGPU is explicitly opted in.
+ * Classifies a downscaled frame off the page thread. Prefers ONNX WebNN NPU
+ * (when `/models/content.onnx` exists), otherwise zero-download native WebNN
+ * `MLGraphBuilder` on NPU, otherwise ONNX WASM / local heuristic so discrete GPU
+ * load stays ~0% unless WebGPU is explicitly opted in.
  */
 
 const scope = globalThis as unknown as {
@@ -28,6 +35,8 @@ let analyzeFn: (
 
 let backend: InferenceBackend = 'heuristic'
 let npuAvailable = false
+let npuReason: WebNnProbeReason = 'no-api'
+let npuDetail = ''
 let lastLuma: number | undefined
 let initSeq = 0
 
@@ -53,55 +62,82 @@ scope.onmessage = (event: MessageEvent) => {
     const t0 = nowMs()
     void (async () => {
       let nextNpu = false
+      let nextReason: WebNnProbeReason = 'disabled-device'
+      let nextDetail = ''
       let nextBackend: InferenceBackend = 'heuristic'
-      let nextAnalyze = async (
-        rgba: Uint8ClampedArray,
-        width: number,
-        height: number,
-        prevLuma?: number
-      ): Promise<ContentAnalysis> => analyzeScene(rgba, width, height, prevLuma)
+      let model: ContentModel | null = null
 
       try {
+        const probe = isTesla
+          ? { available: false, reason: 'disabled-device' as const, detail: 'Bu cihazda NPU devre dışı.' }
+          : await probeWebNnNpuDetailed()
+        nextNpu = probe.available
+        nextReason = probe.reason
+        nextDetail = probe.detail
+
         const mod = await import('./content-onnx')
-        if (!isTesla) {
-          nextNpu = await mod.probeWebNnNpu()
-        }
-        const model = await mod.tryLoadOnnxModel('/models/content.onnx', {
+        model = await mod.tryLoadOnnxModel('/models/content.onnx', {
           allowWebGpu,
           isTesla
         })
-        if (model !== null) {
-          nextBackend = model.backend
-          nextAnalyze = async (rgba, width, height, prevLuma) => {
-            if (model.analyze !== undefined) {
-              return model.analyze(rgba, width, height, prevLuma)
-            }
-            const tStart = nowMs()
-            const kind = await model.classify(rgba, width, height)
-            const fallback = analyzeScene(rgba, width, height, prevLuma)
-            return {
-              kind,
-              signals: fallback.signals,
-              latencyMs: Math.max(0, nowMs() - tStart),
-              meanLuma: fallback.meanLuma
-            }
-          }
-        } else {
-          nextAnalyze = async (rgba, width, height, prevLuma) =>
-            defaultHeuristic.analyze !== undefined
-              ? defaultHeuristic.analyze(rgba, width, height, prevLuma)
-              : analyzeScene(rgba, width, height, prevLuma)
+
+        if (model === null && !isTesla && probe.available) {
+          model = await createWebNnNpuModel()
         }
       } catch {
-        nextBackend = 'heuristic'
+        model = null
       }
+
+      const nextAnalyze = model !== null
+        ? async (
+          rgba: Uint8ClampedArray,
+          width: number,
+          height: number,
+          prevLuma?: number
+        ): Promise<ContentAnalysis> => {
+          if (model!.analyze !== undefined) {
+            return model!.analyze(rgba, width, height, prevLuma)
+          }
+          const tStart = nowMs()
+          const kind = await model!.classify(rgba, width, height)
+          const fallback = analyzeScene(rgba, width, height, prevLuma)
+          return {
+            kind,
+            signals: fallback.signals,
+            latencyMs: Math.max(0, nowMs() - tStart),
+            ...(fallback.meanLuma === undefined ? {} : { meanLuma: fallback.meanLuma })
+          }
+        }
+        : async (
+          rgba: Uint8ClampedArray,
+          width: number,
+          height: number,
+          prevLuma?: number
+        ): Promise<ContentAnalysis> =>
+          defaultHeuristic.analyze !== undefined
+            ? defaultHeuristic.analyze(rgba, width, height, prevLuma)
+            : analyzeScene(rgba, width, height, prevLuma)
+
+      if (model !== null) {
+        nextBackend = model.backend
+      }
+
       if (seq !== initSeq) return
       analyzeFn = nextAnalyze
       backend = nextBackend
       npuAvailable = nextNpu
+      npuReason = nextReason
+      npuDetail = nextDetail
       lastLuma = undefined
       const latencyMs = Math.max(0, nowMs() - t0)
-      scope.postMessage({ type: 'ready', backend, npuAvailable, latencyMs })
+      scope.postMessage({
+        type: 'ready',
+        backend,
+        npuAvailable,
+        npuReason,
+        npuDetail,
+        latencyMs
+      })
     })()
     return
   }
@@ -118,6 +154,8 @@ scope.onmessage = (event: MessageEvent) => {
         signals,
         backend,
         npuAvailable,
+        npuReason,
+        npuDetail,
         latencyMs: analysis.latencyMs
       })
     })

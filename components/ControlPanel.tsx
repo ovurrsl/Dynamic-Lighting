@@ -45,6 +45,7 @@ import {
   type AdaptiveMode,
   type InferenceBackend
 } from '#lib/content-policy'
+import type { WebNnProbeReason } from '#lib/content-webnn'
 import {
   PRESET_SCHEMA_VERSION,
   deleteLocalPreset,
@@ -161,6 +162,9 @@ export function ControlPanel () {
   const [inferenceBackend, setInferenceBackend] = useState<InferenceBackend>('heuristic')
   const [inferenceLatencyMs, setInferenceLatencyMs] = useState<number | null>(null)
   const [npuAvailable, setNpuAvailable] = useState<boolean | null>(null)
+  const [npuReason, setNpuReason] = useState<WebNnProbeReason | null>(null)
+  const [npuDetail, setNpuDetail] = useState<string | null>(null)
+  const mountedNpuProbeRef = useRef<{ available: boolean; reason: WebNnProbeReason; detail: string } | null>(null)
   const [ambientEffect, setAmbientEffect] = useState<AmbientEffectOption>('off')
   const [effectSpeed, setEffectSpeed] = useState(1)
   const [effectTemperature, setEffectTemperature] = useState(2700)
@@ -214,6 +218,18 @@ export function ControlPanel () {
         if (!mountedRef.current) return
         setCapabilities((prev) => (prev === null ? null : { ...prev, webGpuDevice: gpuReady }))
       })
+    }
+    if (!detected.isTesla) {
+      void import('#lib/content-webnn')
+        .then(({ probeWebNnNpuDetailed }) => probeWebNnNpuDetailed())
+        .then((probe) => {
+          if (!mountedRef.current) return
+          mountedNpuProbeRef.current = probe
+          setNpuAvailable(probe.available)
+          setNpuReason(probe.reason)
+          setNpuDetail(probe.detail)
+        })
+        .catch(() => {})
     }
     const unsubscribe = directSerialLink.subscribe((snap) => {
       if (mountedRef.current) setDirectSerial(snap)
@@ -424,7 +440,11 @@ export function ControlPanel () {
       setContentKind(null)
       setInferenceBackend('heuristic')
       setInferenceLatencyMs(null)
-      setNpuAvailable(null)
+      if (mountedNpuProbeRef.current !== null) {
+        setNpuAvailable(mountedNpuProbeRef.current.available)
+        setNpuReason(mountedNpuProbeRef.current.reason)
+        setNpuDetail(mountedNpuProbeRef.current.detail)
+      }
       return
     }
     const worker = new Worker(new URL('../lib/content-class-worker.ts', import.meta.url), { type: 'module' })
@@ -434,10 +454,14 @@ export function ControlPanel () {
       signals?: SceneSignals
       backend?: InferenceBackend
       npuAvailable?: boolean
+      npuReason?: WebNnProbeReason
+      npuDetail?: string
       latencyMs?: number
     }>) => {
       if (event.data.backend !== undefined) setInferenceBackend(event.data.backend)
       if (event.data.npuAvailable !== undefined) setNpuAvailable(event.data.npuAvailable)
+      if (event.data.npuReason !== undefined) setNpuReason(event.data.npuReason)
+      if (event.data.npuDetail !== undefined) setNpuDetail(event.data.npuDetail)
       if (event.data.latencyMs !== undefined) setInferenceLatencyMs(event.data.latencyMs)
       if (event.data.signals !== undefined) {
         browserCaptureRef.current?.setSceneSignals(event.data.signals)
@@ -1282,6 +1306,8 @@ export function ControlPanel () {
     inferenceBackend,
     inferenceLatencyMs,
     npuAvailable,
+    npuReason,
+    npuDetail,
     allowWebGpuInfer,
     onAdaptiveModeChange: handleAdaptiveModeChange,
     onAllowWebGpuInferChange: handleAllowWebGpuInferChange,

@@ -6,14 +6,14 @@ import {
   Button,
   Card,
   Chip,
-  Disclosure,
   Label,
   ListBox,
   NumberField,
   Select,
   Slider,
   Surface,
-  Switch
+  Switch,
+  Tabs
 } from '@heroui/react'
 
 import { LedColorPreview } from '#components/LedColorPreview'
@@ -28,6 +28,7 @@ import {
   type AdaptiveMode,
   type InferenceBackend
 } from '#lib/content-policy'
+import type { WebNnProbeReason } from '#lib/content-webnn'
 import type { SerialWriterStats } from '#lib/engine/serial'
 import { TEMPERATURE_MAX, TEMPERATURE_MIN } from '#lib/engine/adjust'
 import { BORDER_DEFAULTS, BORDER_MODES, type BorderMode } from '#lib/engine/border'
@@ -312,6 +313,8 @@ export interface MonitorPreviewProps {
   inferenceBackend: InferenceBackend
   inferenceLatencyMs: number | null
   npuAvailable: boolean | null
+  npuReason: WebNnProbeReason | null
+  npuDetail: string | null
   allowWebGpuInfer: boolean
   onAdaptiveModeChange: (mode: AdaptiveMode) => void
   onAllowWebGpuInferChange: (allow: boolean) => void
@@ -378,7 +381,7 @@ export function LayoutCard ({
   const [draft, setDraft] = useState<EngineConfig>(DEFAULT_ENGINE_CONFIG as EngineConfig)
   const [notice, setNotice] = useState<Notice | null>(null)
   const [saving, setSaving] = useState(false)
-  const [advanced, setAdvanced] = useState(false)
+  const [activeTab, setActiveTab] = useState<'live' | 'wizard' | 'advanced'>('live')
   const [showWireOrder, setShowWireOrder] = useState(false)
 
   // 2-step colour-order wizard state
@@ -844,7 +847,7 @@ export function LayoutCard ({
               </div>
               {preview.liveSourceLabel !== null && (
                 <Chip color={preview.isEnabled ? 'success' : 'default'} size="sm" variant="soft">
-                  <Chip.Label>
+                  <Chip.Label className="tabular-nums">
                     {`${preview.liveSourceLabel} · ${Math.round(preview.liveFps)} fps`}
                   </Chip.Label>
                 </Chip>
@@ -854,295 +857,6 @@ export function LayoutCard ({
             {preview.capabilities !== null && !preview.capabilities.displayMedia && !preview.browserCaptureRunning && (
               <p className="text-xs text-muted">
                 Ekran yakalama bu tarayıcıda desteklenmiyor; sabit renk ve önizleme etkin.
-              </p>
-            )}
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Select
-                value={preview.screenViewMode}
-                variant="secondary"
-                onChange={(value) => {
-                  if (value !== null) preview.onScreenViewModeChange(value as ScreenPreviewMode)
-                }}
-              >
-                <Label>Canlı ekran görünümü</Label>
-                <Select.Trigger>
-                  <Select.Value />
-                  <Select.Indicator />
-                </Select.Trigger>
-                <Select.Popover>
-                  <ListBox>
-                    {(['inset', 'overlay', 'glow', 'off'] as const).map((mode) => (
-                      <ListBox.Item id={mode} key={mode} textValue={SCREEN_VIEW_LABELS[mode]}>
-                        {SCREEN_VIEW_LABELS[mode]}
-                        <ListBox.ItemIndicator />
-                      </ListBox.Item>
-                    ))}
-                  </ListBox>
-                </Select.Popover>
-              </Select>
-
-              <Select
-                value={preview.adaptiveMode}
-                variant="secondary"
-                onChange={(value) => {
-                  if (value !== null) preview.onAdaptiveModeChange(value as AdaptiveMode)
-                }}
-              >
-                <Label>Sahne uyarlama (NPU)</Label>
-                <Select.Trigger>
-                  <Select.Value />
-                  <Select.Indicator />
-                </Select.Trigger>
-                <Select.Popover>
-                  <ListBox>
-                    {(['off', 'auto', 'game', 'film', 'browser-desktop'] as const).map((mode) => (
-                      <ListBox.Item id={mode} key={mode} textValue={ADAPTIVE_MODE_LABELS[mode]}>
-                        {ADAPTIVE_MODE_LABELS[mode]}
-                        <ListBox.ItemIndicator />
-                      </ListBox.Item>
-                    ))}
-                  </ListBox>
-                </Select.Popover>
-              </Select>
-            </div>
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Select
-                value={preview.ambientEffect}
-                variant="secondary"
-                onChange={(value) => {
-                  if (value !== null) preview.onAmbientEffectChange(value as AmbientEffectOption)
-                }}
-              >
-                <Label>Ortam efekti</Label>
-                <Select.Trigger className="min-h-11">
-                  <Select.Value />
-                  <Select.Indicator />
-                </Select.Trigger>
-                <Select.Popover>
-                  <ListBox>
-                    {(['off', 'breathing', 'warm-white', 'rainbow', 'fireplace'] as const).map((effect) => (
-                      <ListBox.Item id={effect} key={effect} textValue={EFFECT_LABELS[effect]}>
-                        {EFFECT_LABELS[effect]}
-                        <ListBox.ItemIndicator />
-                      </ListBox.Item>
-                    ))}
-                  </ListBox>
-                </Select.Popover>
-              </Select>
-
-              <Select
-                value={preview.signalLossMode}
-                variant="secondary"
-                onChange={(value) => {
-                  if (value !== null) preview.onSignalLossModeChange(value as SignalLossMode)
-                }}
-              >
-                <Label>Sinyal kesilince</Label>
-                <Select.Trigger className="min-h-11">
-                  <Select.Value />
-                  <Select.Indicator />
-                </Select.Trigger>
-                <Select.Popover>
-                  <ListBox>
-                    {(['off', 'dim'] as const).map((mode) => (
-                      <ListBox.Item id={mode} key={mode} textValue={SIGNAL_LOSS_LABELS[mode]}>
-                        {SIGNAL_LOSS_LABELS[mode]}
-                        <ListBox.ItemIndicator />
-                      </ListBox.Item>
-                    ))}
-                  </ListBox>
-                </Select.Popover>
-              </Select>
-            </div>
-
-            {(preview.ambientEffect !== 'off' || preview.signalLossMode === 'dim') && (
-              <div className="grid gap-3 sm:grid-cols-2">
-                {preview.ambientEffect !== 'off' && (
-                  <Slider
-                    maxValue={3}
-                    minValue={0.2}
-                    step={0.1}
-                    value={preview.effectSpeed}
-                    onChange={(value) => preview.onEffectSpeedChange(value as number)}
-                  >
-                    <Label>Efekt hızı</Label>
-                    <Slider.Output>{`${preview.effectSpeed.toFixed(1)}×`}</Slider.Output>
-                    <Slider.Track>
-                      <Slider.Fill />
-                      <Slider.Thumb />
-                    </Slider.Track>
-                  </Slider>
-                )}
-                {preview.ambientEffect === 'warm-white' && (
-                  <Slider
-                    maxValue={6500}
-                    minValue={2000}
-                    step={100}
-                    value={preview.effectTemperature}
-                    onChange={(value) => preview.onEffectTemperatureChange(value as number)}
-                  >
-                    <Label>Sıcak beyaz sıcaklığı</Label>
-                    <Slider.Output>{`${preview.effectTemperature} K`}</Slider.Output>
-                    <Slider.Track>
-                      <Slider.Fill />
-                      <Slider.Thumb />
-                    </Slider.Track>
-                  </Slider>
-                )}
-                {preview.signalLossMode === 'dim' && (
-                  <NumberField
-                    maxValue={30000}
-                    minValue={500}
-                    step={500}
-                    value={preview.signalTimeoutMs}
-                    variant="secondary"
-                    onChange={(ms) => { if (Number.isFinite(ms)) preview.onSignalTimeoutMsChange(ms) }}
-                  >
-                    <Label>Sinyal zaman aşımı (ms)</Label>
-                    <NumberField.Group>
-                      <NumberField.DecrementButton />
-                      <NumberField.Input className="w-20" />
-                      <NumberField.IncrementButton />
-                    </NumberField.Group>
-                  </NumberField>
-                )}
-              </div>
-            )}
-
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <Switch
-                aria-label="Kablo sırası (LED 0)"
-                className="min-h-11"
-                isSelected={showWireOrder}
-                size="md"
-                onChange={setShowWireOrder}
-              >
-                <Switch.Control>
-                  <Switch.Thumb />
-                </Switch.Control>
-                <Switch.Content>
-                  <Label>Kablo sırası (LED 0)</Label>
-                </Switch.Content>
-              </Switch>
-
-              <Switch
-                aria-label="Ses tepkisi"
-                className="min-h-11"
-                isDisabled={!preview.audioCaptureSupported && !preview.audioReactiveEnabled}
-                isSelected={preview.audioReactiveEnabled}
-                size="md"
-                onChange={preview.onAudioReactiveChange}
-              >
-                <Switch.Control>
-                  <Switch.Thumb />
-                </Switch.Control>
-                <Switch.Content>
-                  <Label>Ses tepkisi</Label>
-                </Switch.Content>
-              </Switch>
-
-              <Switch
-                aria-label="WebGPU yakalama hızlandırma"
-                className="min-h-11"
-                isSelected={preview.gpuCaptureEnabled}
-                size="md"
-                onChange={preview.onGpuCaptureEnabledChange}
-              >
-                <Switch.Control>
-                  <Switch.Thumb />
-                </Switch.Control>
-                <Switch.Content>
-                  <Label>WebGPU yakalama hızlandırma</Label>
-                </Switch.Content>
-              </Switch>
-
-              {preview.adaptiveMode === 'auto' && (
-                <Switch
-                  aria-label="WebGPU çıkarımına izin ver"
-                  className="min-h-11"
-                  isSelected={preview.allowWebGpuInfer}
-                  size="md"
-                  onChange={preview.onAllowWebGpuInferChange}
-                >
-                  <Switch.Control>
-                    <Switch.Thumb />
-                  </Switch.Control>
-                  <Switch.Content>
-                    <Label>WebGPU çıkarımına izin ver</Label>
-                  </Switch.Content>
-                </Switch>
-              )}
-
-              {preview.adaptiveMode !== 'off' && (
-                <Chip color={preview.activeContentKind !== null ? 'accent' : 'default'} size="sm" variant="soft">
-                  <Chip.Label>
-                    {preview.adaptiveMode === 'auto'
-                      ? `${preview.activeContentKind !== null ? CONTENT_KIND_LABEL[preview.activeContentKind] : 'Sınıf bekleniyor'} · ${BACKEND_LABEL[preview.inferenceBackend]}`
-                      : `${CONTENT_KIND_LABEL[preview.adaptiveMode]} · Elle`}
-                  </Chip.Label>
-                </Chip>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-3">
-              <Switch
-                aria-label="Altyazı / HUD maskeleme"
-                className="min-h-11"
-                isSelected={preview.subtitleMaskEnabled}
-                size="md"
-                onChange={preview.onSubtitleMaskChange}
-              >
-                <Switch.Control>
-                  <Switch.Thumb />
-                </Switch.Control>
-                <Switch.Content>
-                  <Label>Altyazı / HUD maskeleme</Label>
-                </Switch.Content>
-              </Switch>
-
-              <Switch
-                aria-label="Akıllı siyah kenar ayrımı"
-                className="min-h-11"
-                isSelected={preview.smartLetterboxEnabled}
-                size="md"
-                onChange={preview.onSmartLetterboxChange}
-              >
-                <Switch.Control>
-                  <Switch.Thumb />
-                </Switch.Control>
-                <Switch.Content>
-                  <Label>Akıllı siyah kenar ayrımı</Label>
-                </Switch.Content>
-              </Switch>
-
-              <Switch
-                aria-label="Flaş / strobe göz koruması"
-                className="min-h-11"
-                isSelected={preview.flashGuardEnabled}
-                size="md"
-                onChange={preview.onFlashGuardChange}
-              >
-                <Switch.Control>
-                  <Switch.Thumb />
-                </Switch.Control>
-                <Switch.Content>
-                  <Label>Flaş / strobe göz koruması</Label>
-                </Switch.Content>
-              </Switch>
-            </div>
-
-            <p className="font-mono text-xs text-muted" data-testid="npu-diagnostic-readout" role="status">
-              {`Çıkarım: ${formatInferenceBackendLabel(preview.inferenceBackend)} · ${preview.inferenceLatencyMs !== null ? `${preview.inferenceLatencyMs.toFixed(1)} ms` : '0.0 ms'} · WebNN NPU: ${preview.npuAvailable === true ? 'hazır' : preview.npuAvailable === false ? 'yok' : 'beklemede'}`}
-            </p>
-
-            {preview.adaptiveMode === 'auto' && (
-              <p className="text-xs text-muted">
-                Varsayılan çıkarım sırası WebNN NPU → WASM/sezgisel; ekran kartı yükü ~0.
-                {preview.npuAvailable === true
-                  ? ' Tarayıcı WebNN NPU bağlamı hazır (gerçek donanım yükü ölçülmedi).'
-                  : ' WebNN NPU bağlamı yoksa sezgisel/WASM çalışır; gerçek 285K NPU ölçülmedi.'}
               </p>
             )}
 
@@ -1170,8 +884,8 @@ export function LayoutCard ({
 
         {renderMonitorStage()}
 
-        {preview !== undefined && (
-          <div className="flex flex-col gap-3">
+        {preview !== undefined && (preview.effectiveBrightness === 0 || countMismatch) && (
+          <div className="flex flex-col gap-1">
             {preview.effectiveBrightness === 0 && (
               <p className="text-xs text-muted" role="status">
                 Aydınlatma kapalı
@@ -1182,40 +896,386 @@ export function LayoutCard ({
                 Yeni LED sayısını canlı yakalamaya aktarmak için Uygula&apos;ya basın.
               </p>
             )}
-            <Surface className="rounded-xl p-3 font-mono text-xs" variant="secondary">
-              <div className="flex justify-between">
-                <span className="text-muted">seçilen</span>
-                <span>{preview.colorHex}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-muted">sRGB 8-bit</span>
-                <span>{preview.srgb.r}, {preview.srgb.g}, {preview.srgb.b}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-muted">tele giden (doğrusal 16-bit)</span>
-                <span>{preview.wire.r}, {preview.wire.g}, {preview.wire.b}</span>
-              </div>
-              {preview.telemetry !== null && (
-                <>
-                  <div className="flex justify-between">
-                    <span className="text-muted">gecikme p50 / p95</span>
-                    <span>{`${preview.telemetry.latencyP50Ms.toFixed(1)} / ${preview.telemetry.latencyP95Ms.toFixed(1)} ms`}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-muted">jitter / hedef hız</span>
-                    <span>{`${preview.telemetry.jitterMs.toFixed(1)} ms · ${preview.telemetry.targetOutputHz} Hz`}</span>
-                  </div>
-                </>
-              )}
-              {preview.serialStats !== null && (
-                <div className="flex justify-between">
-                  <span className="text-muted">seri yazılan / adımlanan / düşen</span>
-                  <span>{`${preview.serialStats.written} / ${preview.serialStats.paced} / ${preview.serialStats.dropped}`}</span>
-                </div>
-              )}
-            </Surface>
           </div>
         )}
+
+        <Tabs
+          selectedKey={activeTab}
+          onSelectionChange={(key) => {
+            if (key === 'live' || key === 'wizard' || key === 'advanced') {
+              setActiveTab(key)
+            }
+          }}
+        >
+          <Tabs.ListContainer>
+            <Tabs.List aria-label="Monitör kontrol sekmeleri">
+              <Tabs.Tab id="live">
+                Canlı ve Sahne
+                <Tabs.Indicator />
+              </Tabs.Tab>
+              <Tabs.Tab id="wizard">
+                LED Sihirbazı ve Yerleşim
+                <Tabs.Indicator />
+              </Tabs.Tab>
+              <Tabs.Tab id="advanced">
+                Gelişmiş ve Renk
+                <Tabs.Indicator />
+              </Tabs.Tab>
+            </Tabs.List>
+          </Tabs.ListContainer>
+
+          <Tabs.Panel className="flex flex-col gap-4 pt-4" id="live">
+            {preview !== undefined
+              ? (
+                <>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Select
+                      value={preview.screenViewMode}
+                      variant="secondary"
+                      onChange={(value) => {
+                        if (value !== null) preview.onScreenViewModeChange(value as ScreenPreviewMode)
+                      }}
+                    >
+                      <Label>Canlı ekran görünümü</Label>
+                      <Select.Trigger>
+                        <Select.Value />
+                        <Select.Indicator />
+                      </Select.Trigger>
+                      <Select.Popover>
+                        <ListBox>
+                          {(['inset', 'overlay', 'glow', 'off'] as const).map((mode) => (
+                            <ListBox.Item id={mode} key={mode} textValue={SCREEN_VIEW_LABELS[mode]}>
+                              {SCREEN_VIEW_LABELS[mode]}
+                              <ListBox.ItemIndicator />
+                            </ListBox.Item>
+                          ))}
+                        </ListBox>
+                      </Select.Popover>
+                    </Select>
+
+                    <Select
+                      value={preview.adaptiveMode}
+                      variant="secondary"
+                      onChange={(value) => {
+                        if (value !== null) preview.onAdaptiveModeChange(value as AdaptiveMode)
+                      }}
+                    >
+                      <Label>Sahne uyarlama (NPU)</Label>
+                      <Select.Trigger>
+                        <Select.Value />
+                        <Select.Indicator />
+                      </Select.Trigger>
+                      <Select.Popover>
+                        <ListBox>
+                          {(['off', 'auto', 'game', 'film', 'browser-desktop'] as const).map((mode) => (
+                            <ListBox.Item id={mode} key={mode} textValue={ADAPTIVE_MODE_LABELS[mode]}>
+                              {ADAPTIVE_MODE_LABELS[mode]}
+                              <ListBox.ItemIndicator />
+                            </ListBox.Item>
+                          ))}
+                        </ListBox>
+                      </Select.Popover>
+                    </Select>
+                  </div>
+
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Select
+                      value={preview.ambientEffect}
+                      variant="secondary"
+                      onChange={(value) => {
+                        if (value !== null) preview.onAmbientEffectChange(value as AmbientEffectOption)
+                      }}
+                    >
+                      <Label>Ortam efekti</Label>
+                      <Select.Trigger className="min-h-11">
+                        <Select.Value />
+                        <Select.Indicator />
+                      </Select.Trigger>
+                      <Select.Popover>
+                        <ListBox>
+                          {(['off', 'breathing', 'warm-white', 'rainbow', 'fireplace'] as const).map((effect) => (
+                            <ListBox.Item id={effect} key={effect} textValue={EFFECT_LABELS[effect]}>
+                              {EFFECT_LABELS[effect]}
+                              <ListBox.ItemIndicator />
+                            </ListBox.Item>
+                          ))}
+                        </ListBox>
+                      </Select.Popover>
+                    </Select>
+
+                    <Select
+                      value={preview.signalLossMode}
+                      variant="secondary"
+                      onChange={(value) => {
+                        if (value !== null) preview.onSignalLossModeChange(value as SignalLossMode)
+                      }}
+                    >
+                      <Label>Sinyal kesilince</Label>
+                      <Select.Trigger className="min-h-11">
+                        <Select.Value />
+                        <Select.Indicator />
+                      </Select.Trigger>
+                      <Select.Popover>
+                        <ListBox>
+                          {(['off', 'dim'] as const).map((mode) => (
+                            <ListBox.Item id={mode} key={mode} textValue={SIGNAL_LOSS_LABELS[mode]}>
+                              {SIGNAL_LOSS_LABELS[mode]}
+                              <ListBox.ItemIndicator />
+                            </ListBox.Item>
+                          ))}
+                        </ListBox>
+                      </Select.Popover>
+                    </Select>
+                  </div>
+
+                  {(preview.ambientEffect !== 'off' || preview.signalLossMode === 'dim') && (
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      {preview.ambientEffect !== 'off' && (
+                        <Slider
+                          maxValue={3}
+                          minValue={0.2}
+                          step={0.1}
+                          value={preview.effectSpeed}
+                          onChange={(value) => preview.onEffectSpeedChange(value as number)}
+                        >
+                          <Label>Efekt hızı</Label>
+                          <Slider.Output>{`${preview.effectSpeed.toFixed(1)}×`}</Slider.Output>
+                          <Slider.Track>
+                            <Slider.Fill />
+                            <Slider.Thumb />
+                          </Slider.Track>
+                        </Slider>
+                      )}
+                      {preview.ambientEffect === 'warm-white' && (
+                        <Slider
+                          maxValue={6500}
+                          minValue={2000}
+                          step={100}
+                          value={preview.effectTemperature}
+                          onChange={(value) => preview.onEffectTemperatureChange(value as number)}
+                        >
+                          <Label>Sıcak beyaz sıcaklığı</Label>
+                          <Slider.Output>{`${preview.effectTemperature} K`}</Slider.Output>
+                          <Slider.Track>
+                            <Slider.Fill />
+                            <Slider.Thumb />
+                          </Slider.Track>
+                        </Slider>
+                      )}
+                      {preview.signalLossMode === 'dim' && (
+                        <NumberField
+                          maxValue={30000}
+                          minValue={500}
+                          step={500}
+                          value={preview.signalTimeoutMs}
+                          variant="secondary"
+                          onChange={(ms) => { if (Number.isFinite(ms)) preview.onSignalTimeoutMsChange(ms) }}
+                        >
+                          <Label>Sinyal zaman aşımı (ms)</Label>
+                          <NumberField.Group>
+                            <NumberField.DecrementButton />
+                            <NumberField.Input className="w-20" />
+                            <NumberField.IncrementButton />
+                          </NumberField.Group>
+                        </NumberField>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <Switch
+                      aria-label="Kablo sırası (LED 0)"
+                      className="min-h-11"
+                      isSelected={showWireOrder}
+                      size="md"
+                      onChange={setShowWireOrder}
+                    >
+                      <Switch.Control>
+                        <Switch.Thumb />
+                      </Switch.Control>
+                      <Switch.Content>
+                        <Label>Kablo sırası (LED 0)</Label>
+                      </Switch.Content>
+                    </Switch>
+
+                    <Switch
+                      aria-label="Ses tepkisi"
+                      className="min-h-11"
+                      isDisabled={!preview.audioCaptureSupported && !preview.audioReactiveEnabled}
+                      isSelected={preview.audioReactiveEnabled}
+                      size="md"
+                      onChange={preview.onAudioReactiveChange}
+                    >
+                      <Switch.Control>
+                        <Switch.Thumb />
+                      </Switch.Control>
+                      <Switch.Content>
+                        <Label>Ses tepkisi</Label>
+                      </Switch.Content>
+                    </Switch>
+
+                    <Switch
+                      aria-label="WebGPU yakalama hızlandırma"
+                      className="min-h-11"
+                      isSelected={preview.gpuCaptureEnabled}
+                      size="md"
+                      onChange={preview.onGpuCaptureEnabledChange}
+                    >
+                      <Switch.Control>
+                        <Switch.Thumb />
+                      </Switch.Control>
+                      <Switch.Content>
+                        <Label>WebGPU yakalama hızlandırma</Label>
+                      </Switch.Content>
+                    </Switch>
+
+                    {preview.adaptiveMode === 'auto' && (
+                      <Switch
+                        aria-label="WebGPU çıkarımına izin ver"
+                        className="min-h-11"
+                        isSelected={preview.allowWebGpuInfer}
+                        size="md"
+                        onChange={preview.onAllowWebGpuInferChange}
+                      >
+                        <Switch.Control>
+                          <Switch.Thumb />
+                        </Switch.Control>
+                        <Switch.Content>
+                          <Label>WebGPU çıkarımına izin ver</Label>
+                        </Switch.Content>
+                      </Switch>
+                    )}
+
+                    {preview.adaptiveMode !== 'off' && (
+                      <Chip color={preview.activeContentKind !== null ? 'accent' : 'default'} size="sm" variant="soft">
+                        <Chip.Label>
+                          {preview.adaptiveMode === 'auto'
+                            ? `${preview.activeContentKind !== null ? CONTENT_KIND_LABEL[preview.activeContentKind] : 'Sınıf bekleniyor'} · ${BACKEND_LABEL[preview.inferenceBackend]}`
+                            : `${CONTENT_KIND_LABEL[preview.adaptiveMode]} · Elle`}
+                        </Chip.Label>
+                      </Chip>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3">
+                    <Switch
+                      aria-label="Altyazı / HUD maskeleme"
+                      className="min-h-11"
+                      isSelected={preview.subtitleMaskEnabled}
+                      size="md"
+                      onChange={preview.onSubtitleMaskChange}
+                    >
+                      <Switch.Control>
+                        <Switch.Thumb />
+                      </Switch.Control>
+                      <Switch.Content>
+                        <Label>Altyazı / HUD maskeleme</Label>
+                      </Switch.Content>
+                    </Switch>
+
+                    <Switch
+                      aria-label="Akıllı siyah kenar ayrımı"
+                      className="min-h-11"
+                      isSelected={preview.smartLetterboxEnabled}
+                      size="md"
+                      onChange={preview.onSmartLetterboxChange}
+                    >
+                      <Switch.Control>
+                        <Switch.Thumb />
+                      </Switch.Control>
+                      <Switch.Content>
+                        <Label>Akıllı siyah kenar ayrımı</Label>
+                      </Switch.Content>
+                    </Switch>
+
+                    <Switch
+                      aria-label="Flaş / strobe göz koruması"
+                      className="min-h-11"
+                      isSelected={preview.flashGuardEnabled}
+                      size="md"
+                      onChange={preview.onFlashGuardChange}
+                    >
+                      <Switch.Control>
+                        <Switch.Thumb />
+                      </Switch.Control>
+                      <Switch.Content>
+                        <Label>Flaş / strobe göz koruması</Label>
+                      </Switch.Content>
+                    </Switch>
+                  </div>
+
+                  <p className="font-mono text-xs text-muted tabular-nums" data-testid="npu-diagnostic-readout" role="status">
+                    {`Çıkarım: ${formatInferenceBackendLabel(preview.inferenceBackend)} · ${preview.inferenceLatencyMs !== null ? `${preview.inferenceLatencyMs.toFixed(1)} ms` : '0.0 ms'} · WebNN NPU: ${preview.npuAvailable === true ? 'hazır' : preview.npuAvailable === false ? 'yok' : 'beklemede'}`}
+                  </p>
+
+                  {preview.npuAvailable === false && preview.npuDetail !== null && (
+                    <Alert role="status" status="accent">
+                      <Alert.Indicator />
+                      <Alert.Content>
+                        <Alert.Title>
+                          {preview.npuReason === 'no-api'
+                            ? 'WebNN NPU tarayıcı bayrağı kapalı'
+                            : 'WebNN NPU bağlamı kullanılamıyor'}
+                        </Alert.Title>
+                        <Alert.Description>{preview.npuDetail}</Alert.Description>
+                      </Alert.Content>
+                    </Alert>
+                  )}
+
+                  {preview.npuAvailable === true && (
+                    <Alert role="status" status="success">
+                      <Alert.Indicator />
+                      <Alert.Content>
+                        <Alert.Title>WebNN NPU bağlamı hazır</Alert.Title>
+                        <Alert.Description>
+                          Sahne uyarlama &quot;Otomatik (NPU)&quot; seçildiğinde yerel WebNN NPU grafı harici GPU yükü olmadan (~%0) çalışır.
+                        </Alert.Description>
+                      </Alert.Content>
+                    </Alert>
+                  )}
+
+                  <Surface className="rounded-xl p-3 font-mono text-xs tabular-nums" variant="secondary">
+                    <div className="flex justify-between">
+                      <span className="text-muted">seçilen</span>
+                      <span>{preview.colorHex}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-muted">sRGB 8-bit</span>
+                      <span>{preview.srgb.r}, {preview.srgb.g}, {preview.srgb.b}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-muted">tele giden (doğrusal 16-bit)</span>
+                      <span>{preview.wire.r}, {preview.wire.g}, {preview.wire.b}</span>
+                    </div>
+                    {preview.telemetry !== null && (
+                      <>
+                        <div className="flex justify-between">
+                          <span className="text-muted">gecikme p50 / p95</span>
+                          <span>{`${preview.telemetry.latencyP50Ms.toFixed(1)} / ${preview.telemetry.latencyP95Ms.toFixed(1)} ms`}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-muted">jitter / hedef hız</span>
+                          <span>{`${preview.telemetry.jitterMs.toFixed(1)} ms · ${preview.telemetry.targetOutputHz} Hz`}</span>
+                        </div>
+                      </>
+                    )}
+                    {preview.serialStats !== null && (
+                      <div className="flex justify-between">
+                        <span className="text-muted">seri yazılan / adımlanan / düşen</span>
+                        <span>{`${preview.serialStats.written} / ${preview.serialStats.paced} / ${preview.serialStats.dropped}`}</span>
+                      </div>
+                    )}
+                  </Surface>
+                </>
+                )
+              : (
+                <p className="text-xs text-muted">
+                  Canlı önizleme denetimleri bağlı değil; LED yerleşimini ve renk ayarlarını diğer sekmelerden düzenleyebilirsiniz.
+                </p>
+                )}
+          </Tabs.Panel>
+
+          <Tabs.Panel className="flex flex-col gap-5 pt-4" id="wizard">
 
         <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
           <span className="text-muted">
@@ -1622,15 +1682,9 @@ export function LayoutCard ({
             </div>
             )}
 
-        <Disclosure isExpanded={advanced} onExpandedChange={setAdvanced}>
-          <Disclosure.Heading level={3}>
-            <Button className="w-full justify-between" slot="trigger" variant="secondary">
-              Gelişmiş
-              <Disclosure.Indicator />
-            </Button>
-          </Disclosure.Heading>
-          <Disclosure.Content>
-            <Disclosure.Body className="mt-3 flex flex-col gap-6 rounded-xl border border-default/40 p-4">
+          </Tabs.Panel>
+
+          <Tabs.Panel className="flex flex-col gap-5 pt-4" id="advanced">
               {layout.kind === 'classic' && (
                 <div className="flex flex-col gap-4">
                   <h4 className="text-sm font-semibold">Kenar ve yamukluk geometrisi</h4>
@@ -2271,12 +2325,9 @@ export function LayoutCard ({
                   </Switch.Content>
                 </Switch>
               </div>
-            </Disclosure.Body>
-          </Disclosure.Content>
-        </Disclosure>
-
-        <div className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-end gap-3">
+          <div className="flex flex-col gap-3 border-t border-default/30 pt-4">
+            <h4 className="text-sm font-semibold">Kablo renk kanalı sırası</h4>
+            <div className="flex flex-wrap items-end gap-3">
             <Select
               className="w-64"
               value={draft.colorOrder.order}
@@ -2410,6 +2461,8 @@ export function LayoutCard ({
             sıralamayı okur: GRB, kırmızının ikinci kanala gittiği şerittir.
           </p>
         </div>
+          </Tabs.Panel>
+        </Tabs>
 
         {!resolved.ok && (
           <Alert role="alert" status="danger">

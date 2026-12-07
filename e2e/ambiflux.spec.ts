@@ -401,6 +401,11 @@ test('LED start position and direction calibration wizard smoke check', async ({
 
   await page.goto('/')
 
+  // Switch across all 3 HeroUI Tabs and open the LED Sihirbazı ve Yerleşim tab
+  await page.getByRole('tab', { name: 'Gelişmiş ve Renk' }).click()
+  await expect(page.getByText('Ekran kırpma alanı (Crop)')).toBeVisible()
+
+  await page.getByRole('tab', { name: 'LED Sihirbazı ve Yerleşim' }).click()
   await expect(page.getByText('Kolay Başlangıç ve Yön Sihirbazı')).toBeVisible()
 
   // Activate Marker (İşaretçi) mode and verify legend + front-view overlay in SVG
@@ -424,8 +429,10 @@ test('LED start position and direction calibration wizard smoke check', async ({
   await page.getByRole('button', { name: 'Arkadan montaj yaptım (Sol ↔ Sağ)' }).click()
   await expect(page.getByText(/sol alt · Saat yönünde ↻/)).toBeVisible()
 
-  // Return calibration test mode to Kapalı
+  // Return calibration test mode to Kapalı and switch back to Canlı ve Sahne tab
   await page.getByRole('button', { name: 'Kapalı', exact: true }).click()
+  await page.getByRole('tab', { name: 'Canlı ve Sahne' }).click()
+  await expect(page.getByTestId('npu-diagnostic-readout')).toBeVisible()
 
   await assertCleanRuntime(page, diag)
 })

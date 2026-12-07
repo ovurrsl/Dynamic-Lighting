@@ -8,9 +8,10 @@ her ikisinin de npm'de resmî görünen bir taklidi var.
 
 | Ne | Nerede | Doğrulama |
 |---|---|---|
-| **Vercel MCP** | `.mcp.json` → `vercel` | `https://mcp.vercel.com` 401 + geçerli OAuth metadata döndü, `resource_name: "Vercel MCP"` |
-| **Next.js MCP** | `.mcp.json` → `next-devtools` | `next-devtools-mcp@0.4.0`, repo `vercel/next-devtools-mcp`, publisher `vercel-release-bot <infra+release@vercel.com>` |
-| **Next.js skill** | `.claude/skills/next-dev-loop/` | `vercel/next.js` deposundan `v16.3.5` etiketinden birebir çekildi |
+| **HeroUI v3 MCP (`heroui-react`)** | `.agents/mcp_config.json` · `.cursor/mcp.json` | `@heroui/react-mcp@latest` (v3.2.8, `73` bileşen doğrulandı; yerel `node_modules/@heroui/react/docs/` bulunmadığından canlı MCP sorgusu birincildir). |
+| **Next.js MCP (`next-devtools`)** | `.agents/mcp_config.json` · `.cursor/mcp.json` | `next-devtools-mcp@latest` (`vercel/next-devtools-mcp`). |
+| **Next.js skill** | `.claude/skills/next-dev-loop/` | `vercel/next.js` deposundan `v16.3.5` etiketinden çekildi. |
+| **Barındırıcıdan bağımsız temizlik** | `agents/mcp/servers.json` | Kullanılmayan `vercel` MCP girişi kaldırıldı; yalnızca `heroui-react` ve `next-devtools` bırakıldı. |
 
 **Vercel MCP** HTTP + OAuth 2.1. Depoya işlenmeye en uygun tip: dosyada hiçbir
 gizli bilgi durmuyor, kimlik doğrulama tarayıcıda kişi başına yapılıyor. Ama bunun
@@ -83,14 +84,23 @@ değil.
 
 Kurulu olan her şeyin publisher'ı doğrulandı:
 
-| Giriş | Kaynak | Publisher | Sonuç |
+| Giriş | Kaynak | Publisher / Durum | Sonuç |
 |---|---|---|---|
-| `vercel` (MCP) | `https://mcp.vercel.com` | `authorization_servers: vercel.com`, `resource_name: "Vercel MCP"` | Vercel'in kendi endpoint'i |
-| `next-devtools` (MCP) | `next-devtools-mcp@0.4.0` | `vercel-release-bot <infra+release@vercel.com>`, repo `vercel/next-devtools-mcp` | Vercel |
+| `heroui-react` (MCP) | `@heroui/react-mcp@latest` | `juniorgarciadev`, repo `heroui-inc/heroui-mcp` | Aktif (`v3.2.8` / `73` bileşen doğrulandı) |
+| `next-devtools` (MCP) | `next-devtools-mcp@latest` | `vercel-release-bot`, repo `vercel/next-devtools-mcp` | Aktif (`next dev` / `browser_eval` / `nextjs_docs`) |
 | `next-dev-loop` (skill) | `vercel/next.js` @ `v16.3.5` | depo etiketinden birebir | Vercel |
-| React | — | — | **hiçbir şey kurulu değil** |
-| Tailwind 4 | — | — | **hiçbir şey kurulu değil** |
-| `heroui-react` (MCP) | `@heroui/react-mcp@1.1.2` | `juniorgarciadev`, repo `heroui-inc/heroui-mcp` | HeroUI — aşağıdaki nota bak |
+| `vercel` (MCP) | `https://mcp.vercel.com` | **kaldırıldı** (barındırıcıdan bağımsız kural) | `agents/mcp/servers.json` temiz |
+| React / Tailwind 4 | — | — | Kasıtlı olarak üçüncü parti MCP eklenmedi |
+
+### IDE Eklentileri ve Skill Denetimi (Antigravity Ortamı)
+
+Aşağıdaki eklenti ve skill seti bu oturumda kurulu ve aktif olarak doğrulandı:
+- `chrome-devtools-plugin` (`chrome-devtools`, `a11y-debugging`, `cookie-debugging`, `debug-optimize-lcp`, `memory-leak-debugging`, `troubleshooting`)
+- `modern-web-guidance-plugin` (`modern-web-guidance`, `chrome-extensions`)
+- `mobbin` (`best-practices`, `search`, `redesign-screen`, `plain-writing`)
+- `context7` (`context7-mcp`, `resolve-library-id`, `query-docs`)
+- `coderabbit` (`code-review`, `autofix`, `coderabbit-config`, `coderabbit-secure`, `coderabbit-setup`)
+- Yerleşik ajan araçları: `browser` alt ajanı, `swarm`, `code-reviewer` (`CodeRabbit CLI`).
 
 İki nokta dürüstçe kayda geçsin:
 
@@ -116,6 +126,4 @@ kişinin ajanında kendi başına süreç başlatamamalı. `/mcp` ile onayla.
 
 ## Cursor
 
-Aynı üç sunucu Cursor için `.cursor/mcp.json` içindedir. Kök `.mcp.json`
-Claude Code formatıdır; Cursor onu okumaz. Kurallar `.cursor/rules/*.mdc`,
-iş akışları `.cursor/skills/`. Nasıl çağrılacağı: [`cursor.md`](cursor.md).
+Aynı iki depo MCP sunucusu (`heroui-react`, `next-devtools`) Cursor için `.cursor/mcp.json` ve Antigravity için `.agents/mcp_config.json` içindedir (`npm run agents:sync` ile senkronize edilir). Kurallar `.cursor/rules/*.mdc`, iş akışları `.cursor/skills/`. Nasıl çağrılacağı: [`cursor.md`](cursor.md).

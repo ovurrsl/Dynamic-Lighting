@@ -26,6 +26,7 @@ Bu belge AmbiFlux masaüstü PC kontrol paneli için incelenen açık kaynak dep
 | **4 Köşe Perspektif / Sihirbaz** | `vasmarfas/universal-ambient-light` | MIT | Sürükle-bırak köşe eşleme ve yön doğrulama yaklaşımları; masaüstü PC panelinde yamukluk (Keystone) ve tek tıkla başlangıç noktası sihirbazı için UX referansı. |
 | **Yüksek Hızlı Seri Alternatif** | `awawa-dev/HyperSerialPico` | MIT | `HyperSerialESP32` yanında RP2040/RP2350 kartlar için de el sıkışma ve veri bütünlüğü doğrulama referansı (Afx uyumlu seri akış). |
 | **Kayan Nokta Renk & Luciferin** | `sblantipodi/firefly_luciferin` | GPL / konsept | Kayan nokta renk işleme ve zamansal dither yaklaşımları; AmbiFlux saf TypeScript hattı (`lib/engine/`) ile kavramsal karşılaştırma referansı (kod kopyalanmaz). |
+| **Ekosistem & RGB Köprüleri** | `OpenRGBorg/OpenRGB` · `KorbSoft/AmbiEdge` · `thetobysiu/auralight` · `Prismatik / Lightpack` | GPL / MIT | Çoklu cihaz/PC RGB senkron mimarisi, Adalight/Serial hedef uyumu ve ekran-kenar eşleme referansları (masaüstü tepsi uygulaması veya GPL kod eklenmez; yalnızca mimari ve uyumluluk referansı). |
 
 **AmbiFlux'ta Uygulanan Etkileşimli Kalibrasyon Yöntemleri (`lib/engine/calibration.ts`, `components/LedFrame.tsx`, `components/LayoutCard.tsx`):**
 - **İşaretçi testi (`0→1→2`):** `LED 0` parlak beyaz, `1–3` yeşil, `4–6` kırmızı ve son LED mavi yanarak başlangıç konumu ile ilk ilerleme yönünü tek bakışta doğrulatır.
@@ -40,18 +41,18 @@ Bu belge AmbiFlux masaüstü PC kontrol paneli için incelenen açık kaynak dep
 
 ## 2. Intel Core Ultra 9 285K NPU Kullanımı ve P2.4+ Sahne Yetenekleri
 
-AmbiFlux kontrol paneli masaüstü oyun veya video sırasında RTX 5070 gibi ayrık GPU’yu yormamak için sınıflandırmada varsayılan olarak **`webnn-npu` → `wasm` → `sezgisel`** sırasını izler (`lib/content-policy.ts`, `lib/content-onnx.ts`, `lib/content-class-worker.ts`). WebGPU çıkarımı varsayılan kapalıdır ve yalnız paneldeki **“WebGPU çıkarımına izin ver”** anahtarı açıldığında devreye girer.
+AmbiFlux kontrol paneli masaüstü oyun veya video sırasında RTX 5070 gibi ayrık GPU’yu yormamak için sınıflandırmada varsayılan olarak **`/models/content.onnx` (WebNN NPU) → Yerel WebNN `MLGraphBuilder` NPU grafı (`lib/content-webnn.ts`) → ONNX WASM → `sezgisel`** sırasını izler (`lib/content-policy.ts`, `lib/content-onnx.ts`, `lib/content-class-worker.ts`). Harici `.onnx` ağırlık dosyası bulunmasa bile WebNN (`navigator.ml`) etkin bir Chrome/Edge tarayıcısında `createWebNnNpuModel()` ile sıfır indirmeli yerel sinir ağı grafı doğrudan `deviceType: 'npu'` üzerinde derlenip çalıştırılır. WebGPU çıkarımı varsayılan kapalıdır ve yalnız paneldeki **“WebGPU çıkarımına izin ver”** anahtarı açıldığında devreye girer.
 
 ### Kurulum Koşulları (Windows 11 Masaüstü + Chromium)
-1. Windows 11 (24H2+) ve güncel Intel NPU (AI Boost) sürücüsü.
-2. Masaüstü Chrome veya Edge (WebNN desteği etkin sürüm).
-3. İsteğe bağlı aynı köken `/models/content.onnx` dosyası (`float32[1, 3, 18, 32]` NCHW `[0..1]` girdi; 3 sınıf logit’i `[game, film, browser-desktop]` ve isteğe bağlı 6-çıktılı ya da ikincil `'signals'` `[1, 3]` `[subtitleHudScore, trueLetterboxScore, flashScore]` tensörü). Dosya yoksa dış ağ isteği yapılmaz; `sezgisel` analizci 0 GPU yüküyle çalışır.
+1. Windows 11 (24H2+) ve güncel Intel NPU (`Intel(R) AI Boost`) sürücüsü.
+2. Masaüstü Chrome veya Edge adres çubuğunda `chrome://flags/#web-machine-learning-neural-network` (**WebNN API**) bayrağının **Enabled** yapılması (kapalıysa tarayıcı `navigator.ml` sunmaz; panel bunu açıkça bildirir).
+3. İsteğe bağlı aynı köken `/models/content.onnx` dosyası (`float32[1, 3, 18, 32]` NCHW `[0..1]` girdi; 3 sınıf logit’i `[game, film, browser-desktop]` ve isteğe bağlı 6-çıktılı ya da ikincil `'signals'` `[1, 3]` `[subtitleHudScore, trueLetterboxScore, flashScore]` tensörü). Dosya yoksa dış ağ isteği yapılmaz; `createWebNnNpuModel` (NPU hazırsa) veya `sezgisel` analizci 0 GPU yüküyle çalışır.
 
 ### Canlı NPU / Çıkarım Tanı Satırı (`components/LayoutCard.tsx`)
 Paneldeki **`data-testid="npu-diagnostic-readout"`** alanı, kullanıcının Chrome/Edge üzerinde aktif arka ucu doğrudan doğrulayabilmesi için canlı olarak şunları gösterir:
 - Etkin çıkarım arka ucu: `webnn-npu` | `wasm` | `webgpu` | `sezgisel`
 - Son çıkarım gecikmesi: `ms` cinsinden (`latencyMs`)
-- WebNN NPU yoklama durumu: `WebNN NPU: hazır` / `yok` / `beklemede` (worker `init` sırasında dürüstçe `probeWebNnNpu()` ile ölçülür)
+- WebNN NPU yoklama durumu: `WebNN NPU: hazır` / `yok` / `beklemede` (sayfa açılışında `probeWebNnNpuDetailed()` ile ölçülür ve bayrak kapalıysa `chrome://flags/#web-machine-learning-neural-network` uyarısı gösterir)
 
 ### Uygulanan NPU / Sahne Uyarlama Yetenekleri (`P1.10` & `P2.4+`)
 

@@ -7,6 +7,7 @@ import {
   type SceneSignals
 } from '#lib/content-class'
 import { selectInferenceOrder, type OnnxBackend } from '#lib/content-policy'
+import { probeWebNnNpuDetailed } from '#lib/content-webnn'
 
 /**
  * Optional ONNX backend. Imported only after `/models/content.onnx` exists.
@@ -53,14 +54,8 @@ export interface OnnxLoadOptions {
 export async function probeWebNnNpu (
   nav: NavigatorMlLike | undefined = (globalThis as { navigator?: NavigatorMlLike }).navigator
 ): Promise<boolean> {
-  const createContext = nav?.ml?.createContext
-  if (typeof createContext !== 'function') return false
-  try {
-    const context = await createContext.call(nav?.ml, { deviceType: 'npu' })
-    return context !== null && context !== undefined
-  } catch {
-    return false
-  }
+  const result = await probeWebNnNpuDetailed(nav)
+  return result.available
 }
 
 function clamp01Local (v: number): number {

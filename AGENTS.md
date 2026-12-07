@@ -39,3 +39,4 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 - `agents/skills/extension-build/SKILL.md`
 - `agents/skills/firmware/SKILL.md`
 - `agents/skills/heroui-react/SKILL.md`
+- `agents/skills/heroui-theming/SKILL.md`

@@ -58,7 +58,7 @@ flowchart LR
   ext --> serial
 ```
 
-HTTP mantığı `lib/api/` içindedir. `app/**/route.ts` dosyaları ince adaptörlerdir. `npm test` 433 testi derlemeden çalıştırır.
+HTTP mantığı `lib/api/` içindedir. `app/**/route.ts` dosyaları ince adaptörlerdir. `npm test` 435 testi derlemeden çalıştırır.
 
 ## Ajan kuralları ve skill’ler
 

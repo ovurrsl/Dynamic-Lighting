@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from 'next'
 
 import { SiteFooter } from '#components/SiteFooter'
+import { WebMcpTools } from '#components/WebMcpTools'
 import {
   buildHomepageJsonLd,
   SITE_DESCRIPTION,
@@ -53,6 +54,7 @@ export default function RootLayout ({ children }: { children: React.ReactNode })
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: HOMEPAGE_JSON_LD }}
         />
+        <WebMcpTools />
         <div className="flex min-h-dvh flex-col">
           <div className="flex-1">{children}</div>
           <SiteFooter />

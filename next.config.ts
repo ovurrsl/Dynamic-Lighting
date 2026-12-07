@@ -17,7 +17,6 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   experimental: {
     turbopackPluginRuntimeStrategy: 'workerThreads',
-    inlineCss: true,
     optimizePackageImports: ['@heroui/react']
   },
 

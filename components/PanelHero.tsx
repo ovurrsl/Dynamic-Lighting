@@ -3,6 +3,7 @@
 import { Button, Chip, Label, Surface, Switch, Typography } from '@heroui/react'
 
 import type { DeviceStatusSnapshot } from '#components/DeviceCard'
+import type { BrowserCapabilities } from '#lib/capabilities'
 import type { ColorControlMode } from '#lib/extension/messages'
 import type { DirectSerialSnapshot } from '#lib/web-serial'
 
@@ -143,6 +144,7 @@ export function PanelHero ({
   browserCaptureFps,
   browserCaptureStarting,
   displayCaptureSupported,
+  capabilities = null,
   onToggleBrowserCapture,
   onTogglePower
 }: {
@@ -154,9 +156,12 @@ export function PanelHero ({
   browserCaptureFps: number
   browserCaptureStarting: boolean
   displayCaptureSupported: boolean
+  capabilities?: BrowserCapabilities | null
   onToggleBrowserCapture: () => void
   onTogglePower: (enabled: boolean) => void
 }) {
+  const touchSized = capabilities?.isTouchPreferred === true
+  const hideCaptureButton = capabilities !== null && !capabilities.displayMedia && !browserCaptureRunning
   return (
     <header>
       <Surface
@@ -192,16 +197,18 @@ export function PanelHero ({
                   <Label>Aydınlatma</Label>
                 </Switch.Content>
               </Switch>
-              <Button
-                className="max-sm:w-full"
-                isDisabled={!browserCaptureRunning && !displayCaptureSupported}
-                isPending={browserCaptureStarting}
-                size="sm"
-                variant={browserCaptureRunning ? 'danger-soft' : 'primary'}
-                onPress={onToggleBrowserCapture}
-              >
-                {browserCaptureRunning ? 'Yakalamayı Durdur' : 'Ekrandan Yakala (Tarayıcı)'}
-              </Button>
+              {!hideCaptureButton && (
+                <Button
+                  className={touchSized ? 'min-h-11 max-sm:w-full' : 'max-sm:w-full'}
+                  isDisabled={!browserCaptureRunning && !displayCaptureSupported}
+                  isPending={browserCaptureStarting}
+                  size={touchSized ? 'md' : 'sm'}
+                  variant={browserCaptureRunning ? 'danger-soft' : 'primary'}
+                  onPress={onToggleBrowserCapture}
+                >
+                  {browserCaptureRunning ? 'Yakalamayı Durdur' : 'Ekrandan Yakala (Tarayıcı)'}
+                </Button>
+              )}
             </div>
           </div>
         </div>

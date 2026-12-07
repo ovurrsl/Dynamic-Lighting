@@ -43,7 +43,7 @@ Bu kararlar her maddede geçerlidir. Bir madde bunlarla çelişiyorsa madde yanl
 | Güvenlik başlıkları | `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, nonce’lu katı **CSP** (`proxy.ts` + `lib/security-headers.ts`) ve isteğe bağlı **HSTS** (`SECURITY_HSTS=1`) | `next.config.ts`, `proxy.ts`, `lib/security-headers.ts` |
 | CORS | Uygulandı: `CORS_ORIGINS` exact liste olarak API yanıtlarında (`Vary: Origin`) ve `OPTIONS` ön uçuşunda uygulanıyor; boş liste same-origin kalır, `*` reddedilir | `lib/config.ts`, `lib/http.ts`, `app/**/route.ts` |
 | Wi-Fi / WebSocket taşıma | **Yok** | kodda `WebSocket` geçmiyor |
-| Tesla’ya özel kod | **Yok** (UA tespiti, yetenek tablosu yok) | kodda `Tesla` geçmiyor |
+| Tesla’ya özel kod | Yapıldı (`lib/capabilities.ts`: Tesla/QtCarBrowser UA, Chrome ana sürümü, API/WebGPU tespiti, HeroUI dokunmatik/dürüst uyarılar); araç içi donanım ölçümü **ölçülmedi** | `lib/capabilities.ts`, `test/capabilities.test.ts` |
 | Testler | 432/432 geçti (Antigravity, Node 22.14) | issue #16 |
 | Node 26 doğrulaması | **Açık**: son tam koşu Node 22.14 üzerinde `EBADENGINE` uyarısıyla yapıldı | issue #16, PR #14 yorumları |
 

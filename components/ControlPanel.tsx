@@ -27,6 +27,12 @@ import { DeferredSection } from '#components/DeferredSection'
 import type { DeviceStatusSnapshot } from '#components/DeviceCard'
 import { LedColorPreview } from '#components/LedColorPreview'
 import { PanelHero } from '#components/PanelHero'
+import {
+  capabilityNotice,
+  detectCapabilities,
+  probeWebGpuSupport,
+  type BrowserCapabilities
+} from '#lib/capabilities'
 import { srgbToLinear, toHex, toLinear16, toRgb8 } from '#lib/colour'
 import {
   deleteLocalPreset,
@@ -175,6 +181,7 @@ export function ControlPanel () {
   const [deviceStatus, setDeviceStatus] = useState<DeviceStatusSnapshot | null>(null)
   const directSerialLink = useMemo(() => createDirectSerialLink(), [])
   const [directSerial, setDirectSerial] = useState<DirectSerialSnapshot>(() => directSerialLink.snapshot())
+  const [capabilities, setCapabilities] = useState<BrowserCapabilities | null>(null)
   const [displayCaptureSupported, setDisplayCaptureSupported] = useState(false)
   const [browserCaptureRunning, setBrowserCaptureRunning] = useState(false)
   const [browserCaptureStarting, setBrowserCaptureStarting] = useState(false)
@@ -196,10 +203,15 @@ export function ControlPanel () {
 
   useEffect(() => {
     mountedRef.current = true
-    const supported =
-      typeof navigator !== 'undefined' &&
-      typeof navigator.mediaDevices?.getDisplayMedia === 'function'
-    setDisplayCaptureSupported(supported)
+    const detected = detectCapabilities()
+    setCapabilities(detected)
+    setDisplayCaptureSupported(detected.displayMedia)
+    if (detected.webGpuApi) {
+      void probeWebGpuSupport().then((gpuReady) => {
+        if (!mountedRef.current) return
+        setCapabilities((prev) => (prev === null ? null : { ...prev, webGpuDevice: gpuReady }))
+      })
+    }
     const unsubscribe = directSerialLink.subscribe((snap) => {
       if (mountedRef.current) setDirectSerial(snap)
     })
@@ -598,7 +610,10 @@ export function ControlPanel () {
   }, [presets, selectedPresetId])
 
   const effectiveBrightness = isEnabled ? brightness : 0
-  const extensionAvailable = deviceStatus?.probe?.available === true
+  const browserNotice = capabilities !== null ? capabilityNotice(capabilities) : null
+  const touchSized = capabilities?.isTouchPreferred === true
+  const hideBrowserCaptureButton = capabilities !== null && !capabilities.displayMedia && !browserCaptureRunning
+  const extensionAvailable = deviceStatus?.probe?.available === true && capabilities?.isTesla !== true
   const extensionRunning = extensionAvailable && deviceStatus.state === 'running'
   const livePreviewHex = browserCaptureRunning
     ? browserPreviewHex
@@ -624,6 +639,7 @@ export function ControlPanel () {
         browserCaptureFps={browserCaptureFps}
         browserCaptureRunning={browserCaptureRunning}
         browserCaptureStarting={browserCaptureStarting}
+        capabilities={capabilities}
         deviceStatus={deviceStatus}
         directSerial={directSerial}
         displayCaptureSupported={displayCaptureSupported}
@@ -633,6 +649,15 @@ export function ControlPanel () {
       />
 
       <main className="flex flex-col gap-6">
+        {browserNotice !== null && (
+          <Alert role="status" status="warning">
+            <Alert.Indicator />
+            <Alert.Content>
+              <Alert.Title>{browserNotice.title}</Alert.Title>
+              <Alert.Description>{browserNotice.description}</Alert.Description>
+            </Alert.Content>
+          </Alert>
+        )}
         <div className="grid gap-6 lg:grid-cols-2">
           <Card variant="default">
             <Card.Header>
@@ -754,20 +779,24 @@ export function ControlPanel () {
             <Card.Content className="flex flex-col gap-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    isDisabled={!browserCaptureRunning && !displayCaptureSupported}
-                    isPending={browserCaptureStarting}
-                    size="sm"
-                    variant={browserCaptureRunning ? 'danger-soft' : 'primary'}
-                    onPress={() => { void handleToggleBrowserCapture() }}
-                  >
-                    {browserCaptureRunning ? 'Yakalamayı Durdur' : 'Ekrandan Yakala (Tarayıcı)'}
-                  </Button>
+                  {!hideBrowserCaptureButton && (
+                    <Button
+                      className={touchSized ? 'min-h-11' : undefined}
+                      isDisabled={!browserCaptureRunning && !displayCaptureSupported}
+                      isPending={browserCaptureStarting}
+                      size={touchSized ? 'md' : 'sm'}
+                      variant={browserCaptureRunning ? 'danger-soft' : 'primary'}
+                      onPress={() => { void handleToggleBrowserCapture() }}
+                    >
+                      {browserCaptureRunning ? 'Yakalamayı Durdur' : 'Ekrandan Yakala (Tarayıcı)'}
+                    </Button>
+                  )}
                   {extensionAvailable && (
                     extensionRunning
                       ? (
                         <Button
-                          size="sm"
+                          className={touchSized ? 'min-h-11' : undefined}
+                          size={touchSized ? 'md' : 'sm'}
                           variant="secondary"
                           onPress={() => { void stopEngine() }}
                         >
@@ -776,8 +805,9 @@ export function ControlPanel () {
                         )
                       : (
                         <Button
+                          className={touchSized ? 'min-h-11' : undefined}
                           isPending={extStarting}
-                          size="sm"
+                          size={touchSized ? 'md' : 'sm'}
                           variant="secondary"
                           onPress={() => { void handleStartExtensionCapture() }}
                         >
@@ -786,6 +816,11 @@ export function ControlPanel () {
                         )
                   )}
                 </div>
+                {capabilities !== null && !capabilities.displayMedia && !browserCaptureRunning && (
+                  <p className="text-xs text-muted">
+                    Ekran yakalama bu tarayıcıda desteklenmiyor; sabit renk ve önizleme etkin.
+                  </p>
+                )}
                 {liveSourceLabel !== null && (
                   <Chip color={isEnabled ? 'success' : 'default'} size="sm" variant="soft">
                     <Chip.Label>
@@ -923,6 +958,7 @@ export function ControlPanel () {
             <DeviceCard
               browserCaptureRunning={browserCaptureRunning}
               browserCaptureSupported={displayCaptureSupported}
+              capabilities={capabilities}
               directSerial={directSerial}
               onConnectSerial={(requestNew = true) => {
                 void directSerialLink.connect(requestNew).then((ok) => {

@@ -5,16 +5,20 @@ import {
   Alert,
   Button,
   Card,
+  Chip,
   Disclosure,
   Label,
   ListBox,
   NumberField,
   Select,
   Slider,
+  Surface,
   Switch
 } from '@heroui/react'
 
+import { LedColorPreview } from '#components/LedColorPreview'
 import { LedFrame } from '#components/LedFrame'
+import type { BrowserCapabilities } from '#lib/capabilities'
 import { clearStoredConfig, loadStoredConfig, storeConfig } from '#lib/config-store'
 import { TEMPERATURE_MAX, TEMPERATURE_MIN } from '#lib/engine/adjust'
 import { BORDER_DEFAULTS, BORDER_MODES, type BorderMode } from '#lib/engine/border'
@@ -43,6 +47,7 @@ import { COLOR_ORDERS, deriveColorOrder, type ColorOrder, type SeenChannel } fro
 import { SAMPLE_MODES, type SampleMode } from '#lib/engine/sample'
 import type { SmoothingMode } from '#lib/engine/smooth'
 import type { LedRect } from '#lib/engine/types'
+import type { ColorControlMode } from '#lib/extension/messages'
 import { fetchConfig, saveConfig } from '#lib/extension-client'
 import { frameAspect, wireOrderColor } from '#lib/preview'
 
@@ -198,14 +203,45 @@ function Fraction ({
   )
 }
 
+export interface MonitorPreviewProps {
+  colorHex: string
+  srgb: { r: number, g: number, b: number }
+  wire: { r: number, g: number, b: number }
+  solidCss: string
+  effectiveBrightness: number
+  activeMode: Exclude<ColorControlMode, 'off'>
+  isEnabled: boolean
+  livePreviewHex: string | null
+  liveSourceLabel: string | null
+  liveFps: number
+  capabilities: BrowserCapabilities | null
+  displayCaptureSupported: boolean
+  browserCaptureRunning: boolean
+  browserCaptureStarting: boolean
+  extensionAvailable: boolean
+  extensionRunning: boolean
+  extensionActive: boolean
+  extStarting: boolean
+  classifyOn: boolean
+  contentKind: string | null
+  repickHint: string | null
+  captureError: string | null
+  onToggleBrowserCapture: () => void
+  onStartExtensionCapture: () => void
+  onStopExtension: () => void
+  onToggleClassify: (on: boolean) => void
+}
+
 export function LayoutCard ({
   onConfig,
   onDraftConfig,
-  externalConfig
+  externalConfig,
+  preview
 }: {
   onConfig?: (config: EngineConfig) => void
   onDraftConfig?: (config: EngineConfig) => void
   externalConfig?: { config: EngineConfig; version: number } | null
+  preview?: MonitorPreviewProps
 }) {
   /**
    * Held in a ref so the seeding effect below depends on nothing at all. As a
@@ -225,6 +261,7 @@ export function LayoutCard ({
   const [notice, setNotice] = useState<Notice | null>(null)
   const [saving, setSaving] = useState(false)
   const [advanced, setAdvanced] = useState(false)
+  const [showWireOrder, setShowWireOrder] = useState(false)
 
   // 2-step colour-order wizard state
   const [wizardOpen, setWizardOpen] = useState(false)
@@ -417,24 +454,237 @@ export function LayoutCard ({
   const adjBacklightThreshold = draft.adjustment?.backlightThreshold ?? ADJUSTMENT_DEFAULTS.backlightThreshold
   const adjBacklightColored = draft.adjustment?.backlightColored ?? ADJUSTMENT_DEFAULTS.backlightColored
 
+  const touchSized = preview?.capabilities?.isTouchPreferred === true
+  const hideCaptureButton = preview !== undefined && preview.capabilities !== null && !preview.capabilities.displayMedia && !preview.browserCaptureRunning
+  const safeAspect = Number.isFinite(aspectRatio) && aspectRatio > 0 ? aspectRatio : 16 / 9
+  const overlayWidth = 1000
+  const overlayHeight = Math.max(1, Math.round(overlayWidth / safeAspect))
+  const useLivePreview =
+    preview !== undefined &&
+    shown !== null &&
+    preview.activeMode === 'capture' &&
+    preview.isEnabled &&
+    preview.livePreviewHex !== null &&
+    preview.livePreviewHex.length === shown.rects.length * 6
+  const countMismatch =
+    preview !== undefined &&
+    shown !== null &&
+    preview.activeMode === 'capture' &&
+    preview.livePreviewHex !== null &&
+    preview.livePreviewHex.length !== shown.rects.length * 6
+
   return (
     <Card variant="default">
       <Card.Header>
-        <Card.Title render={(props) => <h2 {...props} />}>Monitör yerleşimi</Card.Title>
+        <Card.Title render={(props) => <h2 {...props} />}>Monitör ve canlı önizleme</Card.Title>
         <Card.Description>
-          Her LED&apos;in ekranın neresine baktığı. Resim, motorun örnekleme yaparken
-          çağırdığı fonksiyonun çıktısı — yani gördüğün şey ölçülen şey.
+          Canlı ekran renkleri ve LED yerleşimi tek monitörde: yaptığınız kenar, köşe ve renk değişiklikleri anında buraya yansır.
         </Card.Description>
       </Card.Header>
       <Card.Content className="flex flex-col gap-5">
+        {preview !== undefined && (
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {!hideCaptureButton && (
+                  <Button
+                    className={touchSized ? 'min-h-11' : undefined}
+                    isDisabled={!preview.browserCaptureRunning && (!preview.displayCaptureSupported || preview.extensionActive)}
+                    isPending={preview.browserCaptureStarting}
+                    size={touchSized ? 'md' : 'sm'}
+                    variant={preview.browserCaptureRunning ? 'danger-soft' : 'primary'}
+                    onPress={preview.onToggleBrowserCapture}
+                  >
+                    {preview.browserCaptureRunning ? 'Yakalamayı Durdur' : 'Ekrandan Yakala (Tarayıcı)'}
+                  </Button>
+                )}
+                {preview.extensionAvailable && (
+                  preview.extensionRunning
+                    ? (
+                      <Button
+                        className={touchSized ? 'min-h-11' : undefined}
+                        size={touchSized ? 'md' : 'sm'}
+                        variant="secondary"
+                        onPress={preview.onStopExtension}
+                      >
+                        Eklentiyi Durdur
+                      </Button>
+                      )
+                    : (
+                      <Button
+                        className={touchSized ? 'min-h-11' : undefined}
+                        isDisabled={preview.browserCaptureRunning}
+                        isPending={preview.extStarting}
+                        size={touchSized ? 'md' : 'sm'}
+                        variant="secondary"
+                        onPress={preview.onStartExtensionCapture}
+                      >
+                        Eklentiyle Yakala
+                      </Button>
+                      )
+                )}
+              </div>
+              {preview.liveSourceLabel !== null && (
+                <Chip color={preview.isEnabled ? 'success' : 'default'} size="sm" variant="soft">
+                  <Chip.Label>
+                    {`${preview.liveSourceLabel} · ${Math.round(preview.liveFps)} fps`}
+                  </Chip.Label>
+                </Chip>
+              )}
+            </div>
+
+            {preview.capabilities !== null && !preview.capabilities.displayMedia && !preview.browserCaptureRunning && (
+              <p className="text-xs text-muted">
+                Ekran yakalama bu tarayıcıda desteklenmiyor; sabit renk ve önizleme etkin.
+              </p>
+            )}
+
+            <div className="flex flex-wrap items-center gap-4">
+              <Switch
+                aria-label="Kablo sırası (LED 0)"
+                className="min-h-11"
+                isSelected={showWireOrder}
+                size="md"
+                onChange={setShowWireOrder}
+              >
+                <Switch.Control>
+                  <Switch.Thumb />
+                </Switch.Control>
+                <Switch.Content>
+                  <Label>Kablo sırası (LED 0)</Label>
+                </Switch.Content>
+              </Switch>
+
+              <Switch
+                aria-label="İçerik sınıfı"
+                className="min-h-11"
+                isSelected={preview.classifyOn}
+                size="md"
+                onChange={preview.onToggleClassify}
+              >
+                <Switch.Control>
+                  <Switch.Thumb />
+                </Switch.Control>
+                <Switch.Content>
+                  <Label>İçerik sınıfı</Label>
+                </Switch.Content>
+              </Switch>
+
+              {preview.contentKind !== null && (
+                <Chip size="sm" variant="soft">
+                  <Chip.Label>
+                    {preview.contentKind === 'game' ? 'Oyun' : preview.contentKind === 'film' ? 'Film' : 'Masaüstü'}
+                  </Chip.Label>
+                </Chip>
+              )}
+            </div>
+
+            {preview.repickHint !== null && (
+              <Alert role="status" status="warning">
+                <Alert.Indicator />
+                <Alert.Content>
+                  <Alert.Title>Kaynağı yeniden seçin</Alert.Title>
+                  <Alert.Description>{preview.repickHint}</Alert.Description>
+                </Alert.Content>
+              </Alert>
+            )}
+
+            {preview.captureError !== null && (
+              <Alert role="alert" status="danger">
+                <Alert.Indicator />
+                <Alert.Content>
+                  <Alert.Title>Yakalama hatası</Alert.Title>
+                  <Alert.Description>{preview.captureError}</Alert.Description>
+                </Alert.Content>
+              </Alert>
+            )}
+          </div>
+        )}
+
         {shown !== null && (
-          <LedFrame
-            aspectRatio={aspectRatio}
-            colorAt={wireOrderColor}
-            label={`${shown.rects.length} LED'in örnekleme bölgeleri`}
-            outlineFirst
-            rects={shown.rects}
-          />
+          showWireOrder || preview === undefined
+            ? (
+              <LedFrame
+                aspectRatio={aspectRatio}
+                colorAt={wireOrderColor}
+                label={`${shown.rects.length} LED'in kablo sırası ve örnekleme bölgeleri`}
+                outlineFirst
+                rects={shown.rects}
+              />
+              )
+            : (
+              <div className="relative w-full">
+                <LedColorPreview
+                  aspectRatio={aspectRatio}
+                  colorAt={(index) => {
+                    if (useLivePreview && preview.livePreviewHex !== null) {
+                      const off = index * 6
+                      return `#${preview.livePreviewHex.slice(off, off + 6)}`
+                    }
+                    return preview.solidCss
+                  }}
+                  label={
+                    preview.effectiveBrightness > 0
+                      ? (useLivePreview ? `${shown.rects.length} LED canlı ekran önizlemesi` : `${shown.rects.length} LED önizlemesi`)
+                      : `${shown.rects.length} LED önizlemesi (aydınlatma kapalı)`
+                  }
+                  rects={shown.rects}
+                />
+                <svg
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 h-full w-full rounded-lg"
+                  viewBox={`0 0 ${overlayWidth} ${overlayHeight}`}
+                >
+                  {shown.rects.map((rect, at) => {
+                    const w = (rect.xMax - rect.xMin) * overlayWidth
+                    const h = (rect.yMax - rect.yMin) * overlayHeight
+                    if (w <= 0 || h <= 0) return null
+                    const isFirst = layout.kind === 'classic' && at === 0
+                    return (
+                      <rect
+                        fill="none"
+                        height={h}
+                        key={at}
+                        stroke={isFirst ? 'white' : 'rgb(255 255 255 / 0.14)'}
+                        strokeWidth={isFirst ? 3 : 1}
+                        width={w}
+                        x={rect.xMin * overlayWidth}
+                        y={rect.yMin * overlayHeight}
+                      />
+                    )
+                  })}
+                </svg>
+              </div>
+              )
+        )}
+
+        {preview !== undefined && (
+          <div className="flex flex-col gap-3">
+            {preview.effectiveBrightness === 0 && (
+              <p className="text-xs text-muted" role="status">
+                Aydınlatma kapalı
+              </p>
+            )}
+            {countMismatch && (
+              <p className="text-xs text-warning" role="status">
+                Yeni LED sayısını canlı yakalamaya aktarmak için Uygula&apos;ya basın.
+              </p>
+            )}
+            <Surface className="rounded-xl p-3 font-mono text-xs" variant="secondary">
+              <div className="flex justify-between">
+                <span className="text-muted">seçilen</span>
+                <span>{preview.colorHex}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-muted">sRGB 8-bit</span>
+                <span>{preview.srgb.r}, {preview.srgb.g}, {preview.srgb.b}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-muted">tele giden (doğrusal 16-bit)</span>
+                <span>{preview.wire.r}, {preview.wire.g}, {preview.wire.b}</span>
+              </div>
+            </Surface>
+          </div>
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-3 text-sm">

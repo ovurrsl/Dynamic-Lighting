@@ -6,7 +6,6 @@ import {
   Alert,
   Button,
   Card,
-  Chip,
   ColorArea,
   ColorField,
   ColorPicker,
@@ -15,8 +14,6 @@ import {
   ColorSwatchPicker,
   Label,
   Slider,
-  Surface,
-  Switch,
   parseColor,
   Toast,
   toast,
@@ -25,7 +22,7 @@ import {
 
 import { DeferredSection } from '#components/DeferredSection'
 import type { DeviceStatusSnapshot } from '#components/DeviceCard'
-import { LedColorPreview } from '#components/LedColorPreview'
+import type { MonitorPreviewProps } from '#components/LayoutCard'
 import { PanelHero } from '#components/PanelHero'
 import {
   capabilityNotice,
@@ -44,14 +41,12 @@ import {
 import {
   DEFAULT_ENGINE_CONFIG,
   parseEngineConfig,
-  resolveLayout,
   type EngineConfig
 } from '#lib/engine/config'
 import type { BrowserCapture } from '#lib/browser-capture'
 import type { ColorControlMode, SolidColorCommand } from '#lib/extension/messages'
 import { sendColorCommand, startExtensionCapture, stopEngine } from '#lib/extension-client'
 import { clamp01 } from '#lib/light'
-import { frameAspect } from '#lib/preview'
 import { buildSolidAfxFrame, createDirectSerialLink, type DirectSerialSnapshot } from '#lib/web-serial'
 
 const LocalPresetsCard = dynamic(
@@ -61,7 +56,7 @@ const LocalPresetsCard = dynamic(
 
 const LayoutCard = dynamic(() => import('#components/LayoutCard').then((mod) => mod.LayoutCard), {
   ssr: false,
-  loading: () => <SectionFallback title="Yerleşim" />
+  loading: () => <SectionFallback title="Monitör ve canlı önizleme" />
 })
 
 const DeviceCard = dynamic(() => import('#components/DeviceCard').then((mod) => mod.DeviceCard), {
@@ -112,61 +107,6 @@ function toPresetId (name: string): string {
     .replace(/^-+|-+$/g, '')
     .slice(0, 64)
   return slug.length > 0 ? slug : `profil-${Date.now()}`
-}
-
-/**
- * The strip lit with the chosen colour, in the geometry the CONFIGURED layout
- * describes - so this doubles as a wiring check: if the on-screen frame does not
- * match the desk, the layout is wrong, and the layout card above is where to fix
- * it. The rectangles come from `resolveLayout`, the same call the engine makes.
- */
-function StripPreview ({
-  config,
-  color,
-  brightness,
-  activeMode,
-  isEnabled,
-  livePreviewHex
-}: {
-  config: EngineConfig
-  color: Color
-  brightness: number
-  activeMode: Exclude<ColorControlMode, 'off'>
-  isEnabled: boolean
-  livePreviewHex: string | null
-}) {
-  const rects = useMemo(() => resolveLayout(config), [config])
-  const useLivePreview =
-    activeMode === 'capture' &&
-    isEnabled &&
-    livePreviewHex !== null &&
-    livePreviewHex.length === rects.length * 6
-
-  const solidCss = useMemo(() => {
-    const { r, g, b } = toRgb8(color)
-    const scale = brightness / 100
-    const hex = (v: number) => Math.max(0, Math.min(255, Math.round(v * scale))).toString(16).padStart(2, '0')
-    return `#${hex(r)}${hex(g)}${hex(b)}`
-  }, [color, brightness])
-
-  return (
-    <LedColorPreview
-      aspectRatio={frameAspect(config.layout)}
-      colorAt={(index) => {
-        if (useLivePreview && livePreviewHex !== null) {
-          const off = index * 6
-          return `#${livePreviewHex.slice(off, off + 6)}`
-        }
-        return solidCss
-      }}
-      label={
-        brightness > 0
-          ? (useLivePreview ? `${rects.length} LED canlı ekran önizlemesi` : `${rects.length} LED önizlemesi`)
-          : `${rects.length} LED önizlemesi (aydınlatma kapalı)`
-      }
-      rects={rects}
-    />
-  )
 }
 
 /**
@@ -627,8 +567,6 @@ export function ControlPanel () {
 
   const effectiveBrightness = isEnabled ? brightness : 0
   const browserNotice = capabilities !== null ? capabilityNotice(capabilities) : null
-  const touchSized = capabilities?.isTouchPreferred === true
-  const hideBrowserCaptureButton = capabilities !== null && !capabilities.displayMedia && !browserCaptureRunning
   const extensionAvailable = deviceStatus?.probe?.available === true && capabilities?.isTesla !== true
   const extensionRunning = extensionAvailable && deviceStatus.state === 'running'
   const extensionActive = extensionAvailable && (deviceStatus.state === 'running' || deviceStatus.state === 'starting')
@@ -647,9 +585,51 @@ export function ControlPanel () {
   // linear, and that is correct, not a bug.
   const wire = useMemo(() => toLinear16(color), [color])
   const srgb = useMemo(() => toRgb8(color), [color])
+  const solidCss = useMemo(() => {
+    const scale = effectiveBrightness / 100
+    const hex = (v: number) => Math.max(0, Math.min(255, Math.round(v * scale))).toString(16).padStart(2, '0')
+    return `#${hex(srgb.r)}${hex(srgb.g)}${hex(srgb.b)}`
+  }, [effectiveBrightness, srgb])
+
+  const handleToggleClassify = useCallback((on: boolean) => {
+    setClassifyOn(on)
+    try {
+      if (on) localStorage.setItem('ambiflux.classify', '1')
+      else localStorage.removeItem('ambiflux.classify')
+    } catch { /* ignore */ }
+  }, [])
+
+  const monitorPreview: MonitorPreviewProps = {
+    colorHex: toHex(color),
+    srgb,
+    wire,
+    solidCss,
+    effectiveBrightness,
+    activeMode,
+    isEnabled,
+    livePreviewHex,
+    liveSourceLabel,
+    liveFps,
+    capabilities,
+    displayCaptureSupported,
+    browserCaptureRunning,
+    browserCaptureStarting,
+    extensionAvailable,
+    extensionRunning,
+    extensionActive,
+    extStarting,
+    classifyOn,
+    contentKind,
+    repickHint,
+    captureError,
+    onToggleBrowserCapture: () => { void handleToggleBrowserCapture() },
+    onStartExtensionCapture: () => { void handleStartExtensionCapture() },
+    onStopExtension: () => { void stopEngine() },
+    onToggleClassify: handleToggleClassify
+  }
 
   return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-6 p-6">
+    <div className="mx-auto flex max-w-6xl flex-col gap-6 p-6">
       <Toast.Provider />
       <PanelHero
         activeMode={activeMode}
@@ -675,297 +655,157 @@ export function ControlPanel () {
             </Alert.Content>
           </Alert>
         )}
-        <div className="grid gap-6 lg:grid-cols-2">
-          <Card variant="default">
-            <Card.Header>
-              <Card.Title render={(props) => <h2 {...props} />}>Renk</Card.Title>
-              <Card.Description>
-                Renk veya parlaklık seçildiğinde şeride canlı sabit renk gönderilir;
-                istediğiniz zaman ekran yakalamaya dönebilirsiniz.
-              </Card.Description>
-            </Card.Header>
-            <Card.Content className="flex flex-col gap-4">
-              {/*
-                ColorArea, ColorSlider, ColorField and ColorSwatch read the shared
-                colour from ColorPicker's context, so none of them needs its own
-                value/onChange. There is no ColorWheel in HeroUI v3 — a saturation
-                x brightness area plus a hue slider is the supported shape.
-              */}
-              <ColorPicker value={color} onChange={setColor}>
-                <ColorPicker.Trigger aria-label={`Renk seç (${toHex(color)})`}>
-                  <ColorSwatch size="lg" />
-                  <span className="text-sm font-medium">Renk seç</span>
-                </ColorPicker.Trigger>
-                <ColorPicker.Popover className="gap-2">
-                  <ColorSwatchPicker
-                    aria-label="Hazır renkler"
-                    className="justify-center pt-2"
-                    size="lg"
-                    onChange={(next) => {
-                      setColor(next)
-                      commitSolid(next, brightness)
-                    }}
-                  >
-                    {PRESET_COLORS.map((preset) => (
-                      <ColorSwatchPicker.Item key={preset} color={preset}>
-                        <ColorSwatchPicker.Swatch />
-                      </ColorSwatchPicker.Item>
-                    ))}
-                  </ColorSwatchPicker>
-                  <ColorArea
-                    aria-label="Doygunluk ve parlaklık"
-                    className="max-w-full"
-                    colorSpace="hsb"
-                    xChannel="saturation"
-                    yChannel="brightness"
-                    onChangeEnd={(next) => commitSolid(next, brightness)}
-                  >
-                    <ColorArea.Thumb />
-                  </ColorArea>
-                  <ColorSlider
-                    aria-label="Renk tonu"
-                    channel="hue"
-                    colorSpace="hsb"
-                    onChangeEnd={(next) => commitSolid(next, brightness)}
-                  >
-                    <ColorSlider.Track>
-                      <ColorSlider.Thumb />
-                    </ColorSlider.Track>
-                  </ColorSlider>
-                  <ColorField
-                    aria-label="Onaltılık renk kodu"
-                    onChange={(next) => {
-                      if (next !== null) {
+        <div className="grid items-start gap-6 lg:grid-cols-12">
+          <div className="flex flex-col gap-6 lg:col-span-5">
+            <Card variant="default">
+              <Card.Header>
+                <Card.Title render={(props) => <h2 {...props} />}>Renk</Card.Title>
+                <Card.Description>
+                  Renk veya parlaklık seçildiğinde şeride canlı sabit renk gönderilir;
+                  istediğiniz zaman ekran yakalamaya dönebilirsiniz.
+                </Card.Description>
+              </Card.Header>
+              <Card.Content className="flex flex-col gap-4">
+                {/*
+                  ColorArea, ColorSlider, ColorField and ColorSwatch read the shared
+                  colour from ColorPicker's context, so none of them needs its own
+                  value/onChange. There is no ColorWheel in HeroUI v3 — a saturation
+                  x brightness area plus a hue slider is the supported shape.
+                */}
+                <ColorPicker value={color} onChange={setColor}>
+                  <ColorPicker.Trigger aria-label={`Renk seç (${toHex(color)})`}>
+                    <ColorSwatch size="lg" />
+                    <span className="text-sm font-medium">Renk seç</span>
+                  </ColorPicker.Trigger>
+                  <ColorPicker.Popover className="gap-2">
+                    <ColorSwatchPicker
+                      aria-label="Hazır renkler"
+                      className="justify-center pt-2"
+                      size="lg"
+                      onChange={(next) => {
                         setColor(next)
                         commitSolid(next, brightness)
-                      }
-                    }}
-                  >
-                    <ColorField.Group variant="secondary">
-                      <ColorField.Prefix>
-                        <ColorSwatch size="xs" />
-                      </ColorField.Prefix>
-                      <ColorField.Input />
-                    </ColorField.Group>
-                  </ColorField>
-                </ColorPicker.Popover>
-              </ColorPicker>
-
-              <Slider
-                maxValue={100}
-                minValue={0}
-                step={1}
-                value={brightness}
-                onChange={handleBrightnessChange}
-                onChangeEnd={handleBrightnessChangeEnd}
-              >
-                <Label>Parlaklık</Label>
-                <Slider.Output>{`${brightness}%`}</Slider.Output>
-                <Slider.Track>
-                  <Slider.Fill />
-                  <Slider.Thumb />
-                </Slider.Track>
-              </Slider>
-
-              {activeMode === 'solid' && (
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button size="sm" variant="secondary" onPress={handleReturnToCapture}>
-                    Ekran yakalamaya dön
-                  </Button>
-                </div>
-              )}
-
-              {colorSyncNote !== null && (
-                <p
-                  className={colorSyncNote.tone === 'danger' ? 'text-xs text-danger' : 'text-xs text-muted'}
-                  role={colorSyncNote.tone === 'danger' ? 'alert' : 'status'}
-                >
-                  {colorSyncNote.text}
-                </p>
-              )}
-            </Card.Content>
-          </Card>
-
-          <Card variant="default">
-            <Card.Header>
-              <Card.Title render={(props) => <h2 {...props} />}>Önizleme</Card.Title>
-              <Card.Description>
-                Şeridin fiziksel sırası. Masadakiyle eşleşmiyorsa yerleşim ayarı yanlış.
-              </Card.Description>
-            </Card.Header>
-            <Card.Content className="flex flex-col gap-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  {!hideBrowserCaptureButton && (
-                    <Button
-                      className={touchSized ? 'min-h-11' : undefined}
-                      isDisabled={!browserCaptureRunning && (!displayCaptureSupported || extensionActive)}
-                      isPending={browserCaptureStarting}
-                      size={touchSized ? 'md' : 'sm'}
-                      variant={browserCaptureRunning ? 'danger-soft' : 'primary'}
-                      onPress={() => { void handleToggleBrowserCapture() }}
+                      }}
                     >
-                      {browserCaptureRunning ? 'Yakalamayı Durdur' : 'Ekrandan Yakala (Tarayıcı)'}
+                      {PRESET_COLORS.map((preset) => (
+                        <ColorSwatchPicker.Item key={preset} color={preset}>
+                          <ColorSwatchPicker.Swatch />
+                        </ColorSwatchPicker.Item>
+                      ))}
+                    </ColorSwatchPicker>
+                    <ColorArea
+                      aria-label="Doygunluk ve parlaklık"
+                      className="max-w-full"
+                      colorSpace="hsb"
+                      xChannel="saturation"
+                      yChannel="brightness"
+                      onChangeEnd={(next) => commitSolid(next, brightness)}
+                    >
+                      <ColorArea.Thumb />
+                    </ColorArea>
+                    <ColorSlider
+                      aria-label="Renk tonu"
+                      channel="hue"
+                      colorSpace="hsb"
+                      onChangeEnd={(next) => commitSolid(next, brightness)}
+                    >
+                      <ColorSlider.Track>
+                        <ColorSlider.Thumb />
+                      </ColorSlider.Track>
+                    </ColorSlider>
+                    <ColorField
+                      aria-label="Onaltılık renk kodu"
+                      onChange={(next) => {
+                        if (next !== null) {
+                          setColor(next)
+                          commitSolid(next, brightness)
+                        }
+                      }}
+                    >
+                      <ColorField.Group variant="secondary">
+                        <ColorField.Prefix>
+                          <ColorSwatch size="xs" />
+                        </ColorField.Prefix>
+                        <ColorField.Input />
+                      </ColorField.Group>
+                    </ColorField>
+                  </ColorPicker.Popover>
+                </ColorPicker>
+
+                <Slider
+                  maxValue={100}
+                  minValue={0}
+                  step={1}
+                  value={brightness}
+                  onChange={handleBrightnessChange}
+                  onChangeEnd={handleBrightnessChangeEnd}
+                >
+                  <Label>Parlaklık</Label>
+                  <Slider.Output>{`${brightness}%`}</Slider.Output>
+                  <Slider.Track>
+                    <Slider.Fill />
+                    <Slider.Thumb />
+                  </Slider.Track>
+                </Slider>
+
+                {activeMode === 'solid' && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button size="sm" variant="secondary" onPress={handleReturnToCapture}>
+                      Ekran yakalamaya dön
                     </Button>
-                  )}
-                  {extensionAvailable && (
-                    extensionRunning
-                      ? (
-                        <Button
-                          className={touchSized ? 'min-h-11' : undefined}
-                          size={touchSized ? 'md' : 'sm'}
-                          variant="secondary"
-                          onPress={() => { void stopEngine() }}
-                        >
-                          Eklentiyi Durdur
-                        </Button>
-                        )
-                      : (
-                        <Button
-                          className={touchSized ? 'min-h-11' : undefined}
-                          isDisabled={browserCaptureRunning}
-                          isPending={extStarting}
-                          size={touchSized ? 'md' : 'sm'}
-                          variant="secondary"
-                          onPress={() => { void handleStartExtensionCapture() }}
-                        >
-                          Eklentiyle Yakala
-                        </Button>
-                        )
-                  )}
-                </div>
-                {capabilities !== null && !capabilities.displayMedia && !browserCaptureRunning && (
-                  <p className="text-xs text-muted">
-                    Ekran yakalama bu tarayıcıda desteklenmiyor; sabit renk ve önizleme etkin.
+                  </div>
+                )}
+
+                {colorSyncNote !== null && (
+                  <p
+                    className={colorSyncNote.tone === 'danger' ? 'text-xs text-danger' : 'text-xs text-muted'}
+                    role={colorSyncNote.tone === 'danger' ? 'alert' : 'status'}
+                  >
+                    {colorSyncNote.text}
                   </p>
                 )}
-                {liveSourceLabel !== null && (
-                  <Chip color={isEnabled ? 'success' : 'default'} size="sm" variant="soft">
-                    <Chip.Label>
-                      {`${liveSourceLabel} · ${Math.round(liveFps)} fps`}
-                    </Chip.Label>
-                  </Chip>
-                )}
-              </div>
 
-              <Switch
-                aria-label="İçerik sınıfı"
-                className="min-h-11"
-                isSelected={classifyOn}
-                size="md"
-                onChange={(on) => {
-                  setClassifyOn(on)
-                  try {
-                    if (on) localStorage.setItem('ambiflux.classify', '1')
-                    else localStorage.removeItem('ambiflux.classify')
-                  } catch { /* ignore */ }
-                }}
-              >
-                <Switch.Control>
-                  <Switch.Thumb />
-                </Switch.Control>
-                <Switch.Content>
-                  <Label>İçerik sınıfı</Label>
-                </Switch.Content>
-              </Switch>
-              {contentKind !== null && (
-                <Chip size="sm" variant="soft">
-                  <Chip.Label>
-                    {contentKind === 'game' ? 'Oyun' : contentKind === 'film' ? 'Film' : 'Masaüstü'}
-                  </Chip.Label>
-                </Chip>
-              )}
-
-              {repickHint !== null && (
-                <Alert role="status" status="warning">
-                  <Alert.Indicator />
-                  <Alert.Content>
-                    <Alert.Title>Kaynağı yeniden seçin</Alert.Title>
-                    <Alert.Description>{repickHint}</Alert.Description>
-                  </Alert.Content>
-                </Alert>
-              )}
-
-              {captureError !== null && (
-                <Alert role="alert" status="danger">
-                  <Alert.Indicator />
-                  <Alert.Content>
-                    <Alert.Title>Yakalama hatası</Alert.Title>
-                    <Alert.Description>{captureError}</Alert.Description>
-                  </Alert.Content>
-                </Alert>
-              )}
-
-              <StripPreview
-                activeMode={activeMode}
-                brightness={effectiveBrightness}
-                color={color}
-                config={config}
-                isEnabled={isEnabled}
-                livePreviewHex={livePreviewHex}
-              />
-              {effectiveBrightness === 0 && (
-                <p className="text-xs text-muted" role="status">
-                  Aydınlatma kapalı
+                <p className="text-xs text-muted">
+                  Doğrusal değerlerin sRGB&apos;den belirgin düşük olması beklenir: firmware
+                  hiçbir transfer fonksiyonu uygulamıyor, o yüzden kodlama burada çözülüyor.
                 </p>
-              )}
-              <Surface className="rounded-xl p-3 font-mono text-xs" variant="secondary">
-                <div className="flex justify-between">
-                  <span className="text-muted">seçilen</span>
-                  <span>{toHex(color)}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-muted">sRGB 8-bit</span>
-                  <span>{srgb.r}, {srgb.g}, {srgb.b}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-muted">tele giden (doğrusal 16-bit)</span>
-                  <span>{wire.r}, {wire.g}, {wire.b}</span>
-                </div>
-              </Surface>
-              <p className="text-xs text-muted">
-                Doğrusal değerlerin sRGB&apos;den belirgin düşük olması beklenir: firmware
-                hiçbir transfer fonksiyonu uygulamıyor, o yüzden kodlama burada çözülüyor.
-              </p>
-            </Card.Content>
-          </Card>
+              </Card.Content>
+            </Card>
+
+            <DeferredSection
+              className="defer-below-fold"
+              fallback={<SectionFallback title="Profiller" />}
+              idleTimeoutMs={1200}
+            >
+              <Suspense fallback={<SectionFallback title="Profiller" />}>
+                <LocalPresetsCard
+                  presetBusy={presetBusy}
+                  presetName={presetName}
+                  presets={presets}
+                  presetsError={presetsError}
+                  presetsLoading={presetsLoading}
+                  selectedPresetId={selectedPresetId}
+                  onApply={handleApplyPreset}
+                  onDelete={() => { void handleDeletePreset() }}
+                  onPresetNameChange={setPresetName}
+                  onSave={() => { void handleSavePreset() }}
+                  onSelectPreset={setSelectedPresetId}
+                />
+              </Suspense>
+            </DeferredSection>
+          </div>
+
+          <div className="lg:col-span-7">
+            <Suspense fallback={<SectionFallback title="Monitör ve canlı önizleme" />}>
+              <LayoutCard
+                externalConfig={externalLayoutSync}
+                preview={monitorPreview}
+                onConfig={setConfig}
+                onDraftConfig={setDraftConfig}
+              />
+            </Suspense>
+          </div>
         </div>
-
-        <DeferredSection
-          className="defer-below-fold"
-          fallback={<SectionFallback title="Profiller" />}
-          idleTimeoutMs={1200}
-        >
-          <Suspense fallback={<SectionFallback title="Profiller" />}>
-            <LocalPresetsCard
-              presetBusy={presetBusy}
-              presetName={presetName}
-              presets={presets}
-              presetsError={presetsError}
-              presetsLoading={presetsLoading}
-              selectedPresetId={selectedPresetId}
-              onApply={handleApplyPreset}
-              onDelete={() => { void handleDeletePreset() }}
-              onPresetNameChange={setPresetName}
-              onSave={() => { void handleSavePreset() }}
-              onSelectPreset={setSelectedPresetId}
-            />
-          </Suspense>
-        </DeferredSection>
-
-        <DeferredSection
-          className="defer-below-fold"
-          fallback={<SectionFallback title="Yerleşim" />}
-          idleTimeoutMs={1500}
-        >
-          <Suspense fallback={<SectionFallback title="Yerleşim" />}>
-            <LayoutCard
-              externalConfig={externalLayoutSync}
-              onConfig={setConfig}
-              onDraftConfig={setDraftConfig}
-            />
-          </Suspense>
-        </DeferredSection>
 
         <DeferredSection
           className="defer-below-fold"

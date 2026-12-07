@@ -18,8 +18,13 @@ import {
 
 import { LedColorPreview } from '#components/LedColorPreview'
 import { LedFrame } from '#components/LedFrame'
+import { LiveScreenVideo } from '#components/LiveScreenVideo'
+import type { CaptureTelemetry } from '#lib/browser-capture'
 import type { BrowserCapabilities } from '#lib/capabilities'
 import { clearStoredConfig, loadStoredConfig, storeConfig } from '#lib/config-store'
+import type { ContentKind } from '#lib/content-class'
+import type { AdaptiveMode, InferenceBackend } from '#lib/content-policy'
+import type { SerialWriterStats } from '#lib/engine/serial'
 import { TEMPERATURE_MAX, TEMPERATURE_MIN } from '#lib/engine/adjust'
 import { BORDER_DEFAULTS, BORDER_MODES, type BorderMode } from '#lib/engine/border'
 import {
@@ -203,6 +208,36 @@ function Fraction ({
   )
 }
 
+export type ScreenPreviewMode = 'inset' | 'overlay' | 'glow' | 'off'
+
+const SCREEN_VIEW_LABELS: Record<ScreenPreviewMode, string> = {
+  inset: 'İç ekran (LED çerçeve)',
+  overlay: 'Üst üste (yarı saydam LED)',
+  glow: 'Duvar parıltısı (Ambilight)',
+  off: 'Yalnız LED'
+}
+
+const ADAPTIVE_MODE_LABELS: Record<AdaptiveMode, string> = {
+  off: 'Kapalı',
+  auto: 'Otomatik (NPU)',
+  game: 'Oyun (elle)',
+  film: 'Film (elle)',
+  'browser-desktop': 'Masaüstü (elle)'
+}
+
+const CONTENT_KIND_LABEL: Record<ContentKind, string> = {
+  game: 'Oyun',
+  film: 'Film',
+  'browser-desktop': 'Masaüstü'
+}
+
+const BACKEND_LABEL: Record<InferenceBackend, string> = {
+  'webnn-npu': 'WebNN NPU',
+  wasm: 'WASM/CPU',
+  webgpu: 'WebGPU (opt-in)',
+  heuristic: 'Sezgisel (GPU %0)'
+}
+
 export interface MonitorPreviewProps {
   colorHex: string
   srgb: { r: number, g: number, b: number }
@@ -214,6 +249,9 @@ export interface MonitorPreviewProps {
   livePreviewHex: string | null
   liveSourceLabel: string | null
   liveFps: number
+  captureStream: MediaStream | null
+  screenViewMode: ScreenPreviewMode
+  onScreenViewModeChange: (mode: ScreenPreviewMode) => void
   capabilities: BrowserCapabilities | null
   displayCaptureSupported: boolean
   browserCaptureRunning: boolean
@@ -222,14 +260,20 @@ export interface MonitorPreviewProps {
   extensionRunning: boolean
   extensionActive: boolean
   extStarting: boolean
-  classifyOn: boolean
-  contentKind: string | null
+  adaptiveMode: AdaptiveMode
+  activeContentKind: ContentKind | null
+  inferenceBackend: InferenceBackend
+  npuAvailable: boolean | null
+  allowWebGpuInfer: boolean
+  onAdaptiveModeChange: (mode: AdaptiveMode) => void
+  onAllowWebGpuInferChange: (allow: boolean) => void
+  telemetry: CaptureTelemetry | null
+  serialStats: SerialWriterStats | null
   repickHint: string | null
   captureError: string | null
   onToggleBrowserCapture: () => void
   onStartExtensionCapture: () => void
   onStopExtension: () => void
-  onToggleClassify: (on: boolean) => void
 }
 
 export function LayoutCard ({
@@ -473,6 +517,163 @@ export function LayoutCard ({
     preview.livePreviewHex !== null &&
     preview.livePreviewHex.length !== shown.rects.length * 6
 
+  const insetTopPct = layout.kind === 'classic'
+    ? Math.max(4, Math.min(45, layout.depthTopBottom * 100))
+    : 10
+  const insetSidePct = layout.kind === 'classic'
+    ? Math.max(4, Math.min(45, layout.depthLeftRight * 100))
+    : 10
+
+  const renderLedCanvas = () => {
+    if (preview === undefined || shown === null) return null
+    return (
+      <LedColorPreview
+        aspectRatio={aspectRatio}
+        colorAt={(index) => {
+          if (useLivePreview && preview.livePreviewHex !== null) {
+            const off = index * 6
+            return `#${preview.livePreviewHex.slice(off, off + 6)}`
+          }
+          return preview.solidCss
+        }}
+        label={
+          preview.effectiveBrightness > 0
+            ? (useLivePreview ? `${shown.rects.length} LED canlı ekran önizlemesi` : `${shown.rects.length} LED önizlemesi`)
+            : `${shown.rects.length} LED önizlemesi (aydınlatma kapalı)`
+        }
+        rects={shown.rects}
+      />
+    )
+  }
+
+  const renderLedOutlineOverlay = (opacityClass = '') => {
+    if (shown === null) return null
+    return (
+      <svg
+        aria-hidden="true"
+        className={`pointer-events-none absolute inset-0 h-full w-full rounded-lg ${opacityClass}`}
+        viewBox={`0 0 ${overlayWidth} ${overlayHeight}`}
+      >
+        {shown.rects.map((rect, at) => {
+          const w = (rect.xMax - rect.xMin) * overlayWidth
+          const h = (rect.yMax - rect.yMin) * overlayHeight
+          if (w <= 0 || h <= 0) return null
+          const isFirst = layout.kind === 'classic' && at === 0
+          return (
+            <rect
+              fill="none"
+              height={h}
+              key={at}
+              stroke={isFirst ? 'white' : 'rgb(255 255 255 / 0.16)'}
+              strokeWidth={isFirst ? 3 : 1}
+              width={w}
+              x={rect.xMin * overlayWidth}
+              y={rect.yMin * overlayHeight}
+            />
+          )
+        })}
+      </svg>
+    )
+  }
+
+  const renderMonitorStage = () => {
+    if (shown === null) return null
+    if (showWireOrder || preview === undefined) {
+      return (
+        <LedFrame
+          aspectRatio={aspectRatio}
+          colorAt={wireOrderColor}
+          label={`${shown.rects.length} LED'in kablo sırası ve örnekleme bölgeleri`}
+          outlineFirst
+          rects={shown.rects}
+        />
+      )
+    }
+
+    const emptyScreenPrompt = preview.captureStream === null && (
+      <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-4 text-center">
+        <span className="rounded-md bg-black/70 px-3 py-1.5 text-xs text-muted">
+          Ekrandan Yakala (Tarayıcı) başlatıldığında canlı ekran burada görünür
+        </span>
+      </div>
+    )
+
+    switch (preview.screenViewMode) {
+      case 'inset':
+        return (
+          <div className="relative w-full overflow-hidden rounded-lg bg-black" data-screen-mode="inset">
+            {renderLedCanvas()}
+            {renderLedOutlineOverlay()}
+            <div
+              className="pointer-events-none absolute overflow-hidden rounded-sm border border-white/15 bg-black/95"
+              style={{
+                top: `${insetTopPct}%`,
+                bottom: `${insetTopPct}%`,
+                left: `${insetSidePct}%`,
+                right: `${insetSidePct}%`
+              }}
+            >
+              <LiveScreenVideo
+                className="h-full w-full object-contain"
+                stream={preview.captureStream}
+              />
+              {emptyScreenPrompt}
+            </div>
+          </div>
+        )
+
+      case 'overlay':
+        return (
+          <div
+            className="relative w-full overflow-hidden rounded-lg bg-black"
+            data-screen-mode="overlay"
+            style={{ aspectRatio: String(safeAspect) }}
+          >
+            <LiveScreenVideo
+              className="absolute inset-0 h-full w-full object-contain"
+              stream={preview.captureStream}
+            />
+            {emptyScreenPrompt}
+            <div className="pointer-events-none absolute inset-0 opacity-55">
+              {renderLedCanvas()}
+            </div>
+            {renderLedOutlineOverlay('opacity-90')}
+          </div>
+        )
+
+      case 'glow':
+        return (
+          <div
+            className="relative w-full overflow-hidden rounded-2xl border border-border/60 bg-black/95 p-5 sm:p-7"
+            data-screen-mode="glow"
+          >
+            <div aria-hidden="true" className="pointer-events-none absolute inset-0 scale-105 opacity-85 blur-2xl">
+              {renderLedCanvas()}
+            </div>
+            <div
+              className="relative w-full overflow-hidden rounded-lg border border-white/15 bg-black shadow-2xl"
+              style={{ aspectRatio: String(safeAspect) }}
+            >
+              <LiveScreenVideo
+                className="h-full w-full object-contain"
+                stream={preview.captureStream}
+              />
+              {emptyScreenPrompt}
+              {renderLedOutlineOverlay('opacity-65')}
+            </div>
+          </div>
+        )
+
+      case 'off':
+        return (
+          <div className="relative w-full" data-screen-mode="off">
+            {renderLedCanvas()}
+            {renderLedOutlineOverlay()}
+          </div>
+        )
+    }
+  }
+
   return (
     <Card variant="default">
       <Card.Header>
@@ -539,7 +740,57 @@ export function LayoutCard ({
               </p>
             )}
 
-            <div className="flex flex-wrap items-center gap-4">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Select
+                value={preview.screenViewMode}
+                variant="secondary"
+                onChange={(value) => {
+                  if (value !== null) preview.onScreenViewModeChange(value as ScreenPreviewMode)
+                }}
+              >
+                <Label>Canlı ekran görünümü</Label>
+                <Select.Trigger>
+                  <Select.Value />
+                  <Select.Indicator />
+                </Select.Trigger>
+                <Select.Popover>
+                  <ListBox>
+                    {(['inset', 'overlay', 'glow', 'off'] as const).map((mode) => (
+                      <ListBox.Item id={mode} key={mode} textValue={SCREEN_VIEW_LABELS[mode]}>
+                        {SCREEN_VIEW_LABELS[mode]}
+                        <ListBox.ItemIndicator />
+                      </ListBox.Item>
+                    ))}
+                  </ListBox>
+                </Select.Popover>
+              </Select>
+
+              <Select
+                value={preview.adaptiveMode}
+                variant="secondary"
+                onChange={(value) => {
+                  if (value !== null) preview.onAdaptiveModeChange(value as AdaptiveMode)
+                }}
+              >
+                <Label>Sahne uyarlama (NPU)</Label>
+                <Select.Trigger>
+                  <Select.Value />
+                  <Select.Indicator />
+                </Select.Trigger>
+                <Select.Popover>
+                  <ListBox>
+                    {(['off', 'auto', 'game', 'film', 'browser-desktop'] as const).map((mode) => (
+                      <ListBox.Item id={mode} key={mode} textValue={ADAPTIVE_MODE_LABELS[mode]}>
+                        {ADAPTIVE_MODE_LABELS[mode]}
+                        <ListBox.ItemIndicator />
+                      </ListBox.Item>
+                    ))}
+                  </ListBox>
+                </Select.Popover>
+              </Select>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <Switch
                 aria-label="Kablo sırası (LED 0)"
                 className="min-h-11"
@@ -555,29 +806,42 @@ export function LayoutCard ({
                 </Switch.Content>
               </Switch>
 
-              <Switch
-                aria-label="İçerik sınıfı"
-                className="min-h-11"
-                isSelected={preview.classifyOn}
-                size="md"
-                onChange={preview.onToggleClassify}
-              >
-                <Switch.Control>
-                  <Switch.Thumb />
-                </Switch.Control>
-                <Switch.Content>
-                  <Label>İçerik sınıfı</Label>
-                </Switch.Content>
-              </Switch>
+              {preview.adaptiveMode === 'auto' && (
+                <Switch
+                  aria-label="WebGPU çıkarımına izin ver"
+                  className="min-h-11"
+                  isSelected={preview.allowWebGpuInfer}
+                  size="md"
+                  onChange={preview.onAllowWebGpuInferChange}
+                >
+                  <Switch.Control>
+                    <Switch.Thumb />
+                  </Switch.Control>
+                  <Switch.Content>
+                    <Label>WebGPU çıkarımına izin ver</Label>
+                  </Switch.Content>
+                </Switch>
+              )}
 
-              {preview.contentKind !== null && (
-                <Chip size="sm" variant="soft">
+              {preview.adaptiveMode !== 'off' && (
+                <Chip color={preview.activeContentKind !== null ? 'accent' : 'default'} size="sm" variant="soft">
                   <Chip.Label>
-                    {preview.contentKind === 'game' ? 'Oyun' : preview.contentKind === 'film' ? 'Film' : 'Masaüstü'}
+                    {preview.adaptiveMode === 'auto'
+                      ? `${preview.activeContentKind !== null ? CONTENT_KIND_LABEL[preview.activeContentKind] : 'Sınıf bekleniyor'} · ${BACKEND_LABEL[preview.inferenceBackend]}`
+                      : `${CONTENT_KIND_LABEL[preview.adaptiveMode]} · Elle`}
                   </Chip.Label>
                 </Chip>
               )}
             </div>
+
+            {preview.adaptiveMode === 'auto' && (
+              <p className="text-xs text-muted">
+                Varsayılan çıkarım sırası WebNN NPU → WASM/sezgisel; ekran kartı yükü ~0.
+                {preview.npuAvailable === true
+                  ? ' Tarayıcı WebNN NPU bağlamı hazır (gerçek donanım yükü ölçülmedi).'
+                  : ' WebNN NPU bağlamı yoksa sezgisel/WASM çalışır; gerçek 285K NPU ölçülmedi.'}
+              </p>
+            )}
 
             {preview.repickHint !== null && (
               <Alert role="status" status="warning">
@@ -601,62 +865,7 @@ export function LayoutCard ({
           </div>
         )}
 
-        {shown !== null && (
-          showWireOrder || preview === undefined
-            ? (
-              <LedFrame
-                aspectRatio={aspectRatio}
-                colorAt={wireOrderColor}
-                label={`${shown.rects.length} LED'in kablo sırası ve örnekleme bölgeleri`}
-                outlineFirst
-                rects={shown.rects}
-              />
-              )
-            : (
-              <div className="relative w-full">
-                <LedColorPreview
-                  aspectRatio={aspectRatio}
-                  colorAt={(index) => {
-                    if (useLivePreview && preview.livePreviewHex !== null) {
-                      const off = index * 6
-                      return `#${preview.livePreviewHex.slice(off, off + 6)}`
-                    }
-                    return preview.solidCss
-                  }}
-                  label={
-                    preview.effectiveBrightness > 0
-                      ? (useLivePreview ? `${shown.rects.length} LED canlı ekran önizlemesi` : `${shown.rects.length} LED önizlemesi`)
-                      : `${shown.rects.length} LED önizlemesi (aydınlatma kapalı)`
-                  }
-                  rects={shown.rects}
-                />
-                <svg
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 h-full w-full rounded-lg"
-                  viewBox={`0 0 ${overlayWidth} ${overlayHeight}`}
-                >
-                  {shown.rects.map((rect, at) => {
-                    const w = (rect.xMax - rect.xMin) * overlayWidth
-                    const h = (rect.yMax - rect.yMin) * overlayHeight
-                    if (w <= 0 || h <= 0) return null
-                    const isFirst = layout.kind === 'classic' && at === 0
-                    return (
-                      <rect
-                        fill="none"
-                        height={h}
-                        key={at}
-                        stroke={isFirst ? 'white' : 'rgb(255 255 255 / 0.14)'}
-                        strokeWidth={isFirst ? 3 : 1}
-                        width={w}
-                        x={rect.xMin * overlayWidth}
-                        y={rect.yMin * overlayHeight}
-                      />
-                    )
-                  })}
-                </svg>
-              </div>
-              )
-        )}
+        {renderMonitorStage()}
 
         {preview !== undefined && (
           <div className="flex flex-col gap-3">
@@ -683,6 +892,24 @@ export function LayoutCard ({
                 <span className="text-muted">tele giden (doğrusal 16-bit)</span>
                 <span>{preview.wire.r}, {preview.wire.g}, {preview.wire.b}</span>
               </div>
+              {preview.telemetry !== null && (
+                <>
+                  <div className="flex justify-between">
+                    <span className="text-muted">gecikme p50 / p95</span>
+                    <span>{`${preview.telemetry.latencyP50Ms.toFixed(1)} / ${preview.telemetry.latencyP95Ms.toFixed(1)} ms`}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-muted">jitter / hedef hız</span>
+                    <span>{`${preview.telemetry.jitterMs.toFixed(1)} ms · ${preview.telemetry.targetOutputHz} Hz`}</span>
+                  </div>
+                </>
+              )}
+              {preview.serialStats !== null && (
+                <div className="flex justify-between">
+                  <span className="text-muted">seri yazılan / adımlanan / düşen</span>
+                  <span>{`${preview.serialStats.written} / ${preview.serialStats.paced} / ${preview.serialStats.dropped}`}</span>
+                </div>
+              )}
             </Surface>
           </div>
         )}

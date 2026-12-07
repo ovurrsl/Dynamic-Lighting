@@ -22,7 +22,7 @@ import {
 
 import { DeferredSection } from '#components/DeferredSection'
 import type { DeviceStatusSnapshot } from '#components/DeviceCard'
-import type { MonitorPreviewProps } from '#components/LayoutCard'
+import type { MonitorPreviewProps, ScreenPreviewMode } from '#components/LayoutCard'
 import { PanelHero } from '#components/PanelHero'
 import {
   capabilityNotice,
@@ -32,6 +32,14 @@ import {
 } from '#lib/capabilities'
 import { canStartCaptureOwner } from '#lib/capture-ownership'
 import { srgbToLinear, toHex, toLinear16, toRgb8 } from '#lib/colour'
+import type { ContentKind } from '#lib/content-class'
+import {
+  CONTENT_POLICY_PRESETS,
+  applyContentPolicy,
+  resolveEffectiveContentKind,
+  type AdaptiveMode,
+  type InferenceBackend
+} from '#lib/content-policy'
 import {
   deleteLocalPreset,
   readLocalPresets,
@@ -43,7 +51,7 @@ import {
   parseEngineConfig,
   type EngineConfig
 } from '#lib/engine/config'
-import type { BrowserCapture } from '#lib/browser-capture'
+import type { BrowserCapture, CaptureTelemetry } from '#lib/browser-capture'
 import type { ColorControlMode, SolidColorCommand } from '#lib/extension/messages'
 import { sendColorCommand, startExtensionCapture, stopEngine } from '#lib/extension-client'
 import { clamp01 } from '#lib/light'
@@ -128,11 +136,17 @@ export function ControlPanel () {
   const [browserCaptureStarting, setBrowserCaptureStarting] = useState(false)
   const [browserPreviewHex, setBrowserPreviewHex] = useState<string | null>(null)
   const [browserCaptureFps, setBrowserCaptureFps] = useState(0)
+  const [captureStream, setCaptureStream] = useState<MediaStream | null>(null)
+  const [captureTelemetry, setCaptureTelemetry] = useState<CaptureTelemetry | null>(null)
+  const [screenViewMode, setScreenViewMode] = useState<ScreenPreviewMode>('inset')
   const [extStarting, setExtStarting] = useState(false)
   const [captureError, setCaptureError] = useState<string | null>(null)
   const [repickHint, setRepickHint] = useState<string | null>(null)
-  const [classifyOn, setClassifyOn] = useState(false)
-  const [contentKind, setContentKind] = useState<string | null>(null)
+  const [adaptiveMode, setAdaptiveMode] = useState<AdaptiveMode>('off')
+  const [allowWebGpuInfer, setAllowWebGpuInfer] = useState(false)
+  const [contentKind, setContentKind] = useState<ContentKind | null>(null)
+  const [inferenceBackend, setInferenceBackend] = useState<InferenceBackend>('heuristic')
+  const [npuAvailable, setNpuAvailable] = useState<boolean | null>(null)
   const classWorkerRef = useRef<Worker | null>(null)
 
   const mountedRef = useRef(true)
@@ -193,22 +207,33 @@ export function ControlPanel () {
           directSerialLink.sendFrame(wireFrame)
         }
       },
+      onStream: (nextStream) => {
+        if (!mountedRef.current) return
+        setCaptureStream(nextStream)
+      },
       onFrame: (frame) => {
         if (!mountedRef.current) return
         setBrowserPreviewHex(frame.previewHex)
         setBrowserCaptureFps(frame.fps)
+        if (frame.telemetry !== undefined) {
+          setCaptureTelemetry(frame.telemetry)
+        }
       },
       onEnded: () => {
         if (!mountedRef.current) return
         setBrowserCaptureRunning(false)
         setBrowserPreviewHex(null)
         setBrowserCaptureFps(0)
+        setCaptureStream(null)
+        setCaptureTelemetry(null)
       },
       onError: (err) => {
         if (!mountedRef.current) return
         setBrowserCaptureRunning(false)
         setBrowserPreviewHex(null)
         setBrowserCaptureFps(0)
+        setCaptureStream(null)
+        setCaptureTelemetry(null)
         setCaptureError(err)
       },
       onSample: (rgba, width, height) => {
@@ -234,36 +259,80 @@ export function ControlPanel () {
     return capture
   }, [directSerialLink])
 
+  const activeContentKind = useMemo(
+    () => resolveEffectiveContentKind(adaptiveMode, contentKind),
+    [adaptiveMode, contentKind]
+  )
+
+  const effectiveConfig = useMemo(
+    () => applyContentPolicy(config, activeContentKind),
+    [activeContentKind, config]
+  )
+
+  const targetOutputHz = activeContentKind !== null
+    ? CONTENT_POLICY_PRESETS[activeContentKind].targetOutputHz
+    : 120
+
   useEffect(() => {
-    browserCaptureRef.current?.setConfig(config)
-  }, [config])
+    browserCaptureRef.current?.setConfig(effectiveConfig)
+    browserCaptureRef.current?.setTargetOutputHz(targetOutputHz)
+  }, [effectiveConfig, targetOutputHz])
 
   useEffect(() => {
     try {
-      setClassifyOn(localStorage.getItem('ambiflux.classify') === '1')
+      const savedView = localStorage.getItem('ambiflux.screenViewMode')
+      if (savedView === 'inset' || savedView === 'overlay' || savedView === 'glow' || savedView === 'off') {
+        setScreenViewMode(savedView)
+      }
+      const savedMode = localStorage.getItem('ambiflux.adaptiveMode')
+      if (
+        savedMode === 'off' ||
+        savedMode === 'auto' ||
+        savedMode === 'game' ||
+        savedMode === 'film' ||
+        savedMode === 'browser-desktop'
+      ) {
+        setAdaptiveMode(savedMode)
+      } else if (localStorage.getItem('ambiflux.classify') === '1') {
+        setAdaptiveMode('auto')
+      }
+      setAllowWebGpuInfer(localStorage.getItem('ambiflux.allowWebGpuInfer') === '1')
     } catch {
-      setClassifyOn(false)
+      setAdaptiveMode('off')
     }
   }, [])
 
   useEffect(() => {
-    if (!classifyOn) {
+    if (adaptiveMode !== 'auto') {
       classWorkerRef.current?.terminate()
       classWorkerRef.current = null
       setContentKind(null)
+      setInferenceBackend('heuristic')
+      setNpuAvailable(null)
       return
     }
     const worker = new Worker(new URL('../lib/content-class-worker.ts', import.meta.url), { type: 'module' })
-    worker.onmessage = (event: MessageEvent<{ type?: string, kind?: string }>) => {
+    worker.onmessage = (event: MessageEvent<{
+      type?: string
+      kind?: ContentKind
+      backend?: InferenceBackend
+      npuAvailable?: boolean
+    }>) => {
+      if (event.data.backend !== undefined) setInferenceBackend(event.data.backend)
+      if (event.data.npuAvailable !== undefined) setNpuAvailable(event.data.npuAvailable)
       if (event.data.type === 'class' && event.data.kind !== undefined) setContentKind(event.data.kind)
     }
-    worker.postMessage({ type: 'init' })
+    worker.postMessage({
+      type: 'init',
+      allowWebGpu: allowWebGpuInfer,
+      isTesla: capabilities?.isTesla === true
+    })
     classWorkerRef.current = worker
     return () => {
       worker.terminate()
       if (classWorkerRef.current === worker) classWorkerRef.current = null
     }
-  }, [classifyOn])
+  }, [adaptiveMode, allowWebGpuInfer, capabilities?.isTesla])
 
   // Cloud Presets state
   const [presets, setPresets] = useState<LocalPreset[]>([])
@@ -411,6 +480,8 @@ export function ControlPanel () {
       setBrowserCaptureRunning(false)
       setBrowserPreviewHex(null)
       setBrowserCaptureFps(0)
+      setCaptureStream(null)
+      setCaptureTelemetry(null)
       return
     }
 
@@ -426,7 +497,8 @@ export function ControlPanel () {
     setBrowserCaptureStarting(true)
     const capture = await ensureBrowserCapture()
     if (!mountedRef.current) return
-    capture.setConfig(config)
+    capture.setConfig(effectiveConfig)
+    capture.setTargetOutputHz(targetOutputHz)
     capture.setBrightness(brightness)
     capture.setEnabled(true)
     capture.setSolidLinear(null)
@@ -591,13 +663,31 @@ export function ControlPanel () {
     return `#${hex(srgb.r)}${hex(srgb.g)}${hex(srgb.b)}`
   }, [effectiveBrightness, srgb])
 
-  const handleToggleClassify = useCallback((on: boolean) => {
-    setClassifyOn(on)
+  const handleScreenViewModeChange = useCallback((mode: ScreenPreviewMode) => {
+    setScreenViewMode(mode)
     try {
-      if (on) localStorage.setItem('ambiflux.classify', '1')
+      localStorage.setItem('ambiflux.screenViewMode', mode)
+    } catch { /* ignore */ }
+  }, [])
+
+  const handleAdaptiveModeChange = useCallback((mode: AdaptiveMode) => {
+    setAdaptiveMode(mode)
+    try {
+      localStorage.setItem('ambiflux.adaptiveMode', mode)
+      if (mode === 'auto') localStorage.setItem('ambiflux.classify', '1')
       else localStorage.removeItem('ambiflux.classify')
     } catch { /* ignore */ }
   }, [])
+
+  const handleAllowWebGpuInferChange = useCallback((allow: boolean) => {
+    setAllowWebGpuInfer(allow)
+    try {
+      if (allow) localStorage.setItem('ambiflux.allowWebGpuInfer', '1')
+      else localStorage.removeItem('ambiflux.allowWebGpuInfer')
+    } catch { /* ignore */ }
+  }, [])
+
+  const serialStats = directSerial.connected ? directSerialLink.writerStats() : null
 
   const monitorPreview: MonitorPreviewProps = {
     colorHex: toHex(color),
@@ -610,6 +700,9 @@ export function ControlPanel () {
     livePreviewHex,
     liveSourceLabel,
     liveFps,
+    captureStream,
+    screenViewMode,
+    onScreenViewModeChange: handleScreenViewModeChange,
     capabilities,
     displayCaptureSupported,
     browserCaptureRunning,
@@ -618,14 +711,20 @@ export function ControlPanel () {
     extensionRunning,
     extensionActive,
     extStarting,
-    classifyOn,
-    contentKind,
+    adaptiveMode,
+    activeContentKind,
+    inferenceBackend,
+    npuAvailable,
+    allowWebGpuInfer,
+    onAdaptiveModeChange: handleAdaptiveModeChange,
+    onAllowWebGpuInferChange: handleAllowWebGpuInferChange,
+    telemetry: browserCaptureRunning ? captureTelemetry : null,
+    serialStats,
     repickHint,
     captureError,
     onToggleBrowserCapture: () => { void handleToggleBrowserCapture() },
     onStartExtensionCapture: () => { void handleStartExtensionCapture() },
-    onStopExtension: () => { void stopEngine() },
-    onToggleClassify: handleToggleClassify
+    onStopExtension: () => { void stopEngine() }
   }
 
   return (

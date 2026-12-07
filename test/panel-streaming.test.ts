@@ -15,6 +15,8 @@ test('the page paints a hero shell and streams the unified monitor workspace and
   assert.match(panel, /PanelHero/)
   // Monitor preview is unified inside LayoutCard rather than duplicated in ControlPanel.
   assert.doesNotMatch(panel, /LedColorPreview/)
+  assert.match(panel, /applyContentPolicy/)
   assert.match(layoutCard, /LedColorPreview/)
+  assert.match(layoutCard, /LiveScreenVideo/)
   assert.match(layoutCard, /LedFrame/)
 })

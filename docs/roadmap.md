@@ -2,7 +2,7 @@
 
 Bu belge AmbiFlux için **yönetici plandır**. Ajanlar (Antigravity, Cursor, bulut ajanları) ve insanlar işi buradaki sıraya göre seçer. Bir talimat dosyası veya issue bu belgeyle çelişirse bu belge geçerlidir; çelişki issue’da raporlanır.
 
-- Son güncelleme: 7 Aralık 2026 (Europe/Istanbul), dal `cursor/review-fixes-c4a8` (PR #14). P1.10 eklendi.
+- Son güncelleme: 7 Aralık 2026 (Europe/Istanbul), dal `cursor/review-fixes-c4a8` (PR #14). P1.10, NPU çıkarımının GPU’yu yüklememesi için netleştirildi.
 - Kodda henüz bağlı olmayan ama silinmeyen parçalar `TODO(roadmap):` ile işaretlidir. Bugün üç yer var: `lib/config.ts` (CORS), `lib/engine/dither.ts` (8-bit dither), `extension/src/firefox-background.ts` (Firefox arka plan yakalama yok).
 
 ## Nasıl okunur
@@ -185,20 +185,24 @@ Bu kararlar her maddede geçerlidir. Bir madde bunlarla çelişiyorsa madde yanl
 
 #### 1) Yapay zekâ destekli uyarlama
 
-- **Hedef:** Oyun, film ve masaüstü içeriğine bakarak LED renk ayarlarını, gecikmeyi ve işleme yükünü otomatik seçen bir modül. Sınıf tespiti eldeki makinede, tercihen NPU (Neural Processing Unit) üzerinde çalışır.
+- **Hedef:** İşlemci içindeki NPU (Neural Processing Unit), kullanıcının ne yaptığını (film, oyun, masaüstü) sınıflasın ve AmbiFlux ayarlarını **ekran kartını / GPU’yu yüklemeden** otomatik ayarlasın.
 - **Neden:** Sınıflandırıcı iskeleti var ama sonucu motor ayarına bağlamıyor. Kullanıcı her içerik türünde yumuşatma, parlaklık ve yükü elle denemek zorunda.
-- **Bugün (depoda):** `lib/content-class.ts` sezgisel olarak `game` / `film` / `browser-desktop` üretir. `onnxruntime-web` yolu bayrak arkasındadır, önce WebGPU sonra WASM dener; depoda model dosyası yoktur (`docs/content-model.md`). Sınıf, yumuşatma / `outputHz` / renk ayarına bağlı değildir. WebNN çağrısı yoktur. `navigator.hardwareConcurrency` kullanılmaz.
-- **Tarayıcıda NPU’ya nasıl erişilir:** WebNN API’si (`navigator.ml.createContext`, seçenek `deviceType: 'npu'`). Bu bir Chromium API’sidir. 9 Ekim 2026 tarihli WebNN uyumluluk tablosuna göre Windows 11 24H2+ üzerinde `kWebNNOnnxRuntime` varsayılan açıktır ve NPU, Windows ML / ONNX Runtime ile seçilebilir; macOS’ta Core ML yolu vardır (NPU için ek özellik bayrağı). Bağlam yine de yok olabilir veya `createContext` reddedilebilir: özellik her zaman denenerek açılır. WebNN veya NPU yoksa sıra **WebGPU, sonra WASM/CPU**’dur (bugünkü `onnxruntime-web` yedekleri). Tesla araç tarayıcısında (Chromium 140 / 148) WebNN ve NPU çok büyük olasılıkla yoktur; yedek zorunludur, NPU varsayılmaz. Firefox ve Safari’de WebNN beklenmez.
+- **Bugün (depoda):** `lib/content-class.ts` sezgisel olarak `game` / `film` / `browser-desktop` üretir. `onnxruntime-web` yolu bayrak arkasındadır ve **önce WebGPU, sonra WASM** dener (`lib/content-onnx.ts`); bu varsayılan değişmelidir: önce NPU (WebNN `deviceType: 'npu'`), sonra WASM/CPU. Depoda model dosyası yoktur (`docs/content-model.md`). Sınıf, yumuşatma / `outputHz` / renk ayarına bağlı değildir. WebNN çağrısı yoktur. `navigator.hardwareConcurrency` kullanılmaz.
+- **Tarayıcıda NPU’ya nasıl erişilir:** WebNN API’si (`navigator.ml.createContext`, seçenek `deviceType: 'npu'`). Bu bir Chromium API’sidir. 9 Ekim 2026 tarihli WebNN uyumluluk tablosuna göre Windows 11 24H2+ üzerinde `kWebNNOnnxRuntime` varsayılan açıktır ve NPU, Windows ML / ONNX Runtime ile seçilebilir; macOS’ta Core ML yolu vardır (NPU için ek özellik bayrağı). Bağlam yine de yok olabilir veya `createContext` reddedilebilir: özellik her zaman denenerek açılır. **Çıkarım sırası:** önce WebNN `deviceType: 'npu'`, olmazsa seyrek çalışan küçük bir model ile WASM/CPU. **WebGPU çıkarımı varsayılan yedek değildir; yalnız isteğe bağlı (opt-in) açılır.** Amaç, sınıflandırırken ekran kartını meşgul etmemektir. Tesla araç tarayıcısında (Chromium 140 / 148) WebNN ve NPU çok büyük olasılıkla yoktur; yedek WASM/CPU’dur, NPU varsayılmaz. Firefox ve Safari’de WebNN beklenmez.
 - **İşçiler:** Ağır iş Web Worker’larda yürür. Worker sayısı `navigator.hardwareConcurrency` ile sınırlanır; tarayıcı çekirdek sabitlemeye (pinning) izin vermez. ESP32-S3’te UART okuyucunun çekirdek 0’a pinlenmesi (`xTaskCreatePinnedToCore`) firmware’de zaten vardır; bu, tarayıcıdaki NPU yolu değildir.
 - **Gizlilik:** Kareler ve sınıf skoru makineden çıkmaz; bulut yüklemesi yok. Elle içerik türü seçimi (otomatik / oyun / film / masaüstü) her zaman panelde vardır ve otomatik kararı ezer.
-- **Deneme hedefi:** Resul’ün Intel Core Ultra 9 285K makinesi (bu işlemcide NPU vardır). WebNN + `deviceType: 'npu'` burada ölçülmeden “NPU çalışıyor” yazılmaz.
+- **Deneme hedefi:** Resul’ün Intel Core Ultra 9 285K + RTX 5070 makinesi (işlemcide NPU vardır). WebNN + `deviceType: 'npu'` burada ölçülmeden “NPU çalışıyor” yazılmaz. Sınıflandırma sırasında RTX 5070 yükünün artmadığı da burada ölçülür.
 - **Kabul / test:**
   - Politika tablosu birim testi: her sınıf için beklenen renk / yumuşatma / hedef gecikme / örnekleme yükü (P1.1’in ürettiği ön ayarları kullanır).
-  - `deviceType: 'npu'` başarısız veya `navigator.ml` yokken WebGPU, o da yokken WASM/CPU yedeği; Tesla benzeri UA’da NPU denenmeden yedeğe geçilebilir.
+  - Varsayılan çıkarım sırası WebNN `deviceType: 'npu'`, sonra WASM/CPU’dur. WebGPU çıkarımı kapalı gelir; yalnız kullanıcı veya ayar açıkça isterse denenir (test).
+  - Bugünkü `onnxruntime-web` “önce WebGPU, sonra WASM” sırası “önce NPU, sonra WASM” olacak şekilde değişir (`lib/content-onnx.ts`).
+  - Sınıflandırma her karede değil, düşük sıklıkta çalışır (örnek: 1–2 saniyede bir); küçük model.
+  - Core Ultra 9 285K + RTX 5070 üzerinde: sınıflandırma sırasında GPU (ekran kartı) kullanım artışı yaklaşık 0’dır. Ölçüm kaydedilir. WebGPU çıkarımı opt-in kapalıyken bu ölçüm geçer.
+  - `deviceType: 'npu'` başarısız veya `navigator.ml` yokken yedek WASM/CPU’dur, WebGPU değildir; Tesla benzeri UA’da NPU denenmeden WASM/CPU’ya geçilebilir.
   - Bayrak kapalıyken veya model yokken sezgisel yeter; otomatik ayar yine çalışır.
   - Elle seçim otomatik kararı ezer (test).
   - Hiçbir kare veya tensör `fetch`/uzak uç noktaya gitmez (kod taraması + test).
-  - 285K üzerinde ölçüm: gerçekten NPU mu, yoksa yedek mi kullanıldı; sonuç P1.10 notuna yazılır.
+  - 285K üzerinde ölçüm: gerçekten NPU mu, yoksa WASM/CPU yedeği mi kullanıldı; sonuç P1.10 notuna yazılır.
 - **Efor:** L.
 - **İlgili maddeler:** Eski P2.3 (WebNN üçüncü sağlayıcı) bu maddeye **taşındı**. Gerçek model dosyası hâlâ P2.4’tedir; P1.10 model olmadan sezgiselle başlar.
 

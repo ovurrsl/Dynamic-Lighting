@@ -16,4 +16,4 @@ microsoft/onnxruntime GitHub deposu Kasım 2026’dan beri 404 verdiği bildiril
 
 Dönüştürme, elinizdeki küçük bir sınıflandırıcıyı ONNX’e aktarıp `public/models/content.onnx` yoluna koymaktır. Örnek araç: `python -m tf2onnx` veya PyTorch `torch.onnx.export`. Dosya yerinde değilse uygulama heuristic’te kalır.
 
-Yerel bir Windows ML / DirectML uygulaması kapsam dışıdır. Tarayıcıdaki NPU (Neural Processing Unit) yolu WebNN API’sidir (`deviceType: 'npu'`); plan `docs/roadmap.md` P1.10’dadır. WebNN veya NPU yoksa WebGPU, sonra WASM/CPU yedeği kullanılır.
+Yerel bir Windows ML / DirectML uygulaması kapsam dışıdır. Tarayıcıdaki NPU (Neural Processing Unit) yolu WebNN API’sidir (`deviceType: 'npu'`); plan `docs/roadmap.md` P1.10’dadır. Bugün paket önce WebGPU dener; P1.10 bunu değiştirecek: varsayılan sıra NPU, sonra WASM/CPU’dur. WebGPU çıkarımı yalnız isteğe bağlıdır.

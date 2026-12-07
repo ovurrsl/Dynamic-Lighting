@@ -162,6 +162,9 @@ export function PanelHero ({
 }) {
   const touchSized = capabilities?.isTouchPreferred === true
   const hideCaptureButton = capabilities !== null && !capabilities.displayMedia && !browserCaptureRunning
+  const extensionActive =
+    deviceStatus?.probe?.available === true &&
+    (deviceStatus.state === 'running' || deviceStatus.state === 'starting')
   return (
     <header>
       <Surface
@@ -200,7 +203,7 @@ export function PanelHero ({
               {!hideCaptureButton && (
                 <Button
                   className={touchSized ? 'min-h-11 max-sm:w-full' : 'max-sm:w-full'}
-                  isDisabled={!browserCaptureRunning && !displayCaptureSupported}
+                  isDisabled={!browserCaptureRunning && (!displayCaptureSupported || extensionActive)}
                   isPending={browserCaptureStarting}
                   size={touchSized ? 'md' : 'sm'}
                   variant={browserCaptureRunning ? 'danger-soft' : 'primary'}

@@ -33,6 +33,7 @@ import {
   probeWebGpuSupport,
   type BrowserCapabilities
 } from '#lib/capabilities'
+import { canStartCaptureOwner } from '#lib/capture-ownership'
 import { srgbToLinear, toHex, toLinear16, toRgb8 } from '#lib/colour'
 import {
   deleteLocalPreset,
@@ -200,6 +201,10 @@ export function ControlPanel () {
   const browserCaptureRef = useRef<BrowserCapture | null>(null)
   const browserCaptureRunningRef = useRef(false)
   browserCaptureRunningRef.current = browserCaptureRunning
+  const extensionActiveRef = useRef(false)
+  extensionActiveRef.current =
+    deviceStatus?.probe?.available === true &&
+    (deviceStatus.state === 'running' || deviceStatus.state === 'starting')
 
   useEffect(() => {
     mountedRef.current = true
@@ -469,6 +474,15 @@ export function ControlPanel () {
       return
     }
 
+    const ownership = canStartCaptureOwner(
+      { pageActive: false, extensionActive: extensionActiveRef.current },
+      'page'
+    )
+    if (!ownership.ok) {
+      setCaptureError(ownership.message)
+      return
+    }
+
     setBrowserCaptureStarting(true)
     const capture = await ensureBrowserCapture()
     if (!mountedRef.current) return
@@ -494,11 +508,13 @@ export function ControlPanel () {
 
   const handleStartExtensionCapture = useCallback(async () => {
     setCaptureError(null)
-    if (browserCaptureRunningRef.current) {
-      browserCaptureRef.current?.stop()
-      setBrowserCaptureRunning(false)
-      setBrowserPreviewHex(null)
-      setBrowserCaptureFps(0)
+    const ownership = canStartCaptureOwner(
+      { pageActive: browserCaptureRunningRef.current, extensionActive: extensionActiveRef.current },
+      'extension'
+    )
+    if (!ownership.ok) {
+      setCaptureError(ownership.message)
+      return
     }
     setExtStarting(true)
     const result = await startExtensionCapture()
@@ -615,6 +631,7 @@ export function ControlPanel () {
   const hideBrowserCaptureButton = capabilities !== null && !capabilities.displayMedia && !browserCaptureRunning
   const extensionAvailable = deviceStatus?.probe?.available === true && capabilities?.isTesla !== true
   const extensionRunning = extensionAvailable && deviceStatus.state === 'running'
+  const extensionActive = extensionAvailable && (deviceStatus.state === 'running' || deviceStatus.state === 'starting')
   const livePreviewHex = browserCaptureRunning
     ? browserPreviewHex
     : (extensionRunning ? (deviceStatus.stats?.preview ?? null) : null)
@@ -782,7 +799,7 @@ export function ControlPanel () {
                   {!hideBrowserCaptureButton && (
                     <Button
                       className={touchSized ? 'min-h-11' : undefined}
-                      isDisabled={!browserCaptureRunning && !displayCaptureSupported}
+                      isDisabled={!browserCaptureRunning && (!displayCaptureSupported || extensionActive)}
                       isPending={browserCaptureStarting}
                       size={touchSized ? 'md' : 'sm'}
                       variant={browserCaptureRunning ? 'danger-soft' : 'primary'}
@@ -806,6 +823,7 @@ export function ControlPanel () {
                       : (
                         <Button
                           className={touchSized ? 'min-h-11' : undefined}
+                          isDisabled={browserCaptureRunning}
                           isPending={extStarting}
                           size={touchSized ? 'md' : 'sm'}
                           variant="secondary"

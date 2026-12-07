@@ -32,7 +32,7 @@ Bu kararlar her maddede geçerlidir. Bir madde bunlarla çelişiyorsa madde yanl
 | Alan | Durum | Kanıt |
 |---|---|---|
 | Panel | Next.js 16.5, React 19.3, HeroUI 3.2.5 | `package.json` |
-| Sayfa yakalama | `getDisplayMedia` + Worker içinde `MediaStreamTrackProcessor`, 128×72 Canvas 2D örnekleme; mute / donmuş / siyah kare yeniden seçim ister | `lib/browser-capture.ts`, `lib/capture-frame-worker.ts`, `lib/capture-health.ts` |
+| Sayfa yakalama | `getDisplayMedia` + Worker içinde `MediaStreamTrackProcessor`, 128×72 Canvas 2D örnekleme; mute / donmuş / siyah kare yeniden seçim ister; **tek yakalama sahipliği** (`lib/capture-ownership.ts`) eklendi; gerçek arka plan fps matrisi `docs/capture-limits.md` içinde (`ölçülmedi`) | `lib/browser-capture.ts`, `lib/capture-frame-worker.ts`, `lib/capture-health.ts`, `lib/capture-ownership.ts`, `docs/capture-limits.md` |
 | LED çıkışı | Web Serial, 921600 baud Afx; yazıcı tel süresine göre adımlar | `lib/web-serial.ts`, `lib/engine/serial.ts` |
 | Yumuşatma | `linear`, `decay`, `asymmetric`; tek hız sınırlayıcı `outputHz` | `lib/engine/smooth.ts` |
 | Ölçüm | Kare geliş / çıkış fps sayaçları; uçtan uca gecikme ölçümü yok | `lib/engine/stats.ts` |
@@ -316,8 +316,8 @@ Durum PR #14 açıklaması, yorumları ve depo içeriğine göredir.
 | 8 | Suspense / akış | Yapıldı (`test/panel-streaming.test.ts`) | Tesla bütçesi → P1.4 |
 | 9 | Barındırıcıdan bağımsızlık | Yapıldı (uygulama kodunda Vercel/Hostinger geçmiyor) | Koru: değişmez karar 5 |
 | 10 | Ölü kod + yol haritası | Yapıldı | Bu belge yerini aldı |
-| 11 | Worker yakalama, mute/donmuş/siyah | Yapıldı | Gerçek ölçüm → P0.7 |
-| 12 | Arayüzsüz eklenti | Yapıldı | Sahiplik → P0.7 |
+| 11 | Worker yakalama, mute/donmuş/siyah | Yapıldı; ölçüm tablosu `docs/capture-limits.md` (`ölçülmedi`) | Gerçek donanım/tarayıcı ölçümü → `docs/capture-limits.md` |
+| 12 | Arayüzsüz eklenti | Yapıldı; tek yakalama sahipliği eklendi (`lib/capture-ownership.ts`) | Yok |
 | 13 | ONNX içerik sınıfı | Yapıldı (bayrak kapalı, model yok) | NPU/WebNN uyarlama → P1.10; model → P2.4 |
 | 14 | HeroUI denetimi | Yapıldı | Tema, erişilebilirlik → P1.5 |
 | 15 | Cursor kurulumu | Yapıldı | Yok |

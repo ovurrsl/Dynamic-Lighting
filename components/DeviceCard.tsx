@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Alert, Button, Card, Surface } from '@heroui/react'
 
 import type { BrowserCapabilities } from '#lib/capabilities'
+import { canStartCaptureOwner } from '#lib/capture-ownership'
 import { fetchStatus, probeExtension, startExtensionCapture, stopEngine, type ExtensionProbe } from '#lib/extension-client'
 import type { EngineState, EngineStats } from '#lib/extension/messages'
 import type { DirectSerialSnapshot } from '#lib/web-serial'
@@ -167,6 +168,14 @@ export function DeviceCard ({
 
   const handleStartExtension = useCallback(async () => {
     setActionError(null)
+    const ownership = canStartCaptureOwner(
+      { pageActive: browserCaptureRunning, extensionActive: state === 'running' || state === 'starting' },
+      'extension'
+    )
+    if (!ownership.ok) {
+      setActionError(ownership.message)
+      return
+    }
     setIsStartingExt(true)
     const result = await startExtensionCapture()
     if (!mountedRef.current) return
@@ -179,7 +188,7 @@ export function DeviceCard ({
     if (!result.cancelled) {
       setActionError(result.error ?? 'Eklenti ekran yakalamayı başlatamadı.')
     }
-  }, [onExtensionCaptureStarted])
+  }, [browserCaptureRunning, onExtensionCaptureStarted, state])
 
   const handleStop = useCallback(async () => {
     setActionError(null)
@@ -192,6 +201,7 @@ export function DeviceCard ({
     }
   }, [])
 
+  const extensionActive = probe?.available === true && (state === 'running' || state === 'starting')
   const touchSized = capabilities?.isTouchPreferred === true
   const btnSize = touchSized ? 'md' : 'sm'
   const btnTouchClass = touchSized ? 'min-h-11' : undefined
@@ -243,8 +253,10 @@ export function DeviceCard ({
               <span className="text-xs text-muted">eklenti v{displayVersion}</span>
               {state !== 'running' && (
                 <Button
+                  className={btnTouchClass}
+                  isDisabled={browserCaptureRunning}
                   isPending={isStartingExt}
-                  size="sm"
+                  size={btnSize}
                   variant="primary"
                   onPress={() => { void handleStartExtension() }}
                 >
@@ -341,7 +353,7 @@ export function DeviceCard ({
                 {onToggleBrowserCapture !== undefined && !hideBrowserCapture && (
                   <Button
                     className={btnTouchClass}
-                    isDisabled={!browserCaptureRunning && !browserCaptureSupported}
+                    isDisabled={!browserCaptureRunning && (!browserCaptureSupported || extensionActive)}
                     size={btnSize}
                     variant={browserCaptureRunning ? 'danger-soft' : 'secondary'}
                     onPress={onToggleBrowserCapture}

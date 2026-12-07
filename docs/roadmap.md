@@ -35,17 +35,17 @@ Bu kararlar her maddede geçerlidir. Bir madde bunlarla çelişiyorsa madde yanl
 | Sayfa yakalama | `getDisplayMedia` + Worker içinde `MediaStreamTrackProcessor`, 128×72 Canvas 2D örnekleme; mute / donmuş / siyah kare yeniden seçim ister; **tek yakalama sahipliği** (`lib/capture-ownership.ts`) eklendi; gerçek arka plan fps matrisi `docs/capture-limits.md` içinde (`ölçülmedi`) | `lib/browser-capture.ts`, `lib/capture-frame-worker.ts`, `lib/capture-health.ts`, `lib/capture-ownership.ts`, `docs/capture-limits.md` |
 | LED çıkışı | Web Serial, 921600 baud Afx; yazıcı tel süresine göre adımlar | `lib/web-serial.ts`, `lib/engine/serial.ts` |
 | Yumuşatma | `linear`, `decay`, `asymmetric`; tek hız sınırlayıcı `outputHz` | `lib/engine/smooth.ts` |
-| Ölçüm | Kare geliş / çıkış fps sayaçları; uçtan uca gecikme ölçümü yok | `lib/engine/stats.ts` |
-| Önizleme | WebGPU → WebGL2 → Canvas 2D, cihaz kaybında düşer | `lib/preview-tier.ts`, `components/LedColorPreview.tsx` |
+| Ölçüm | `p50` / `p95` gecikme, kare aralığı `jitter` ve hedef çıkış hızı (`15–120 Hz`) izleme eklendi; gerçek donanımda 60 Hz `p95 < 50 ms` hedefi **ölçülmedi** | `lib/engine/stats.ts`, `lib/browser-capture.ts`, `components/LayoutCard.tsx` |
+| Önizleme | Tek birleşik `Monitör ve canlı önizleme` kartı (`İç ekran`, `Üst üste`, `Duvar parıltısı`, `Yalnız LED` + `Kablo sırası`), WebGPU → WebGL2 → Canvas 2D | `lib/preview-tier.ts`, `components/LedColorPreview.tsx`, `components/LiveScreenVideo.tsx`, `components/LayoutCard.tsx` |
 | Eklenti | Chrome 120+/Edge/Firefox, arayüzsüz; localhost dışında yalnız `https://` kökenler kabul edilir (`*` reddedilir), izin gerekçeleri `agents/rules/extension.md` içinde | `extension/`, `lib/extension/external.ts`, `agents/rules/extension.md` |
-| İçerik sınıfı | Kapalı bayrak; model yoksa sezgisel, varsa `onnxruntime-web` | `docs/content-model.md`, `lib/content-onnx.ts` |
+| İçerik sınıfı | `Kapalı / Otomatik (NPU) / Oyun / Film / Masaüstü` seçicisi (`lib/content-policy.ts`); WebNN `deviceType: 'npu'` → WASM/sezgisel (WebGPU yalnız opt-in); 285K NPU donanım ölçümü **ölçülmedi** | `docs/content-model.md`, `lib/content-policy.ts`, `lib/content-onnx.ts`, `lib/content-class-worker.ts` |
 | Firmware | ESP32-S3, 1273 bayt RX tamponu, 16-bit zamansal dither, GRB | `AmbiFluxSerialAfx/AmbiFluxSerialAfx.ino` |
 | Güvenlik başlıkları | `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, nonce’lu katı **CSP** (`proxy.ts` + `lib/security-headers.ts`) ve isteğe bağlı **HSTS** (`SECURITY_HSTS=1`) | `next.config.ts`, `proxy.ts`, `lib/security-headers.ts` |
 | CORS | Uygulandı: `CORS_ORIGINS` exact liste olarak API yanıtlarında (`Vary: Origin`) ve `OPTIONS` ön uçuşunda uygulanıyor; boş liste same-origin kalır, `*` reddedilir | `lib/config.ts`, `lib/http.ts`, `app/**/route.ts` |
 | Wi-Fi / WebSocket taşıma | **Yok** | kodda `WebSocket` geçmiyor |
 | Tesla’ya özel kod | Yapıldı (`lib/capabilities.ts`: Tesla/QtCarBrowser UA, Chrome ana sürümü, API/WebGPU tespiti, HeroUI dokunmatik/dürüst uyarılar); araç içi donanım ölçümü **ölçülmedi** | `lib/capabilities.ts`, `test/capabilities.test.ts` |
-| Testler | 432/432 geçti (Antigravity, Node 22.14) | issue #16 |
-| Node 26 doğrulaması | **Açık**: son tam koşu Node 22.14 üzerinde `EBADENGINE` uyarısıyla yapıldı | issue #16, PR #14 yorumları |
+| Testler | 450/450 geçti (yerel Node 22.14) | `npm test` |
+| Node 26 doğrulaması | **Açık**: son tam koşu Node 22.14 üzerinde `EBADENGINE` uyarısıyla yapıldı | `P0.1` |
 
 ---
 
@@ -187,7 +187,7 @@ Bu kararlar her maddede geçerlidir. Bir madde bunlarla çelişiyorsa madde yanl
 
 - **Hedef:** İşlemci içindeki NPU (Neural Processing Unit), kullanıcının ne yaptığını (film, oyun, masaüstü) sınıflasın ve AmbiFlux ayarlarını **ekran kartını / GPU’yu yüklemeden** otomatik ayarlasın.
 - **Neden:** Sınıflandırıcı iskeleti var ama sonucu motor ayarına bağlamıyor. Kullanıcı her içerik türünde yumuşatma, parlaklık ve yükü elle denemek zorunda.
-- **Bugün (depoda):** `lib/content-class.ts` sezgisel olarak `game` / `film` / `browser-desktop` üretir. `onnxruntime-web` yolu bayrak arkasındadır ve **önce WebGPU, sonra WASM** dener (`lib/content-onnx.ts`); bu varsayılan değişmelidir: önce NPU (WebNN `deviceType: 'npu'`), sonra WASM/CPU. Depoda model dosyası yoktur (`docs/content-model.md`). Sınıf, yumuşatma / `outputHz` / renk ayarına bağlı değildir. WebNN çağrısı yoktur. `navigator.hardwareConcurrency` kullanılmaz.
+- **Bugün (depoda):** `lib/content-policy.ts` eklendi (`game`/`film`/`browser-desktop` yumuşatma, hedef Hz ve renk politikaları; elle seçim otomatik kararı ezer). `lib/content-onnx.ts` ve `lib/content-class-worker.ts` varsayılan sırası **WebNN `deviceType: 'npu'` → WASM/CPU** olarak güncellendi; WebGPU çıkarımı yalnız paneldeki opt-in anahtarla açılır. Depoda ağırlık dosyası yoktur (`docs/content-model.md`); yoksa sezgisel çalışır. Core Ultra 9 285K + RTX 5070 gerçek donanım ölçümü **ölçülmedi**. Bkz. `docs/ecosystem-and-npu-research.md`.
 - **Tarayıcıda NPU’ya nasıl erişilir:** WebNN API’si (`navigator.ml.createContext`, seçenek `deviceType: 'npu'`). Bu bir Chromium API’sidir. 9 Ekim 2026 tarihli WebNN uyumluluk tablosuna göre Windows 11 24H2+ üzerinde `kWebNNOnnxRuntime` varsayılan açıktır ve NPU, Windows ML / ONNX Runtime ile seçilebilir; macOS’ta Core ML yolu vardır (NPU için ek özellik bayrağı). Bağlam yine de yok olabilir veya `createContext` reddedilebilir: özellik her zaman denenerek açılır. **Çıkarım sırası:** önce WebNN `deviceType: 'npu'`, olmazsa seyrek çalışan küçük bir model ile WASM/CPU. **WebGPU çıkarımı varsayılan yedek değildir; yalnız isteğe bağlı (opt-in) açılır.** Amaç, sınıflandırırken ekran kartını meşgul etmemektir. Tesla araç tarayıcısında (Chromium 140 / 148) WebNN ve NPU çok büyük olasılıkla yoktur; yedek WASM/CPU’dur, NPU varsayılmaz. Firefox ve Safari’de WebNN beklenmez.
 - **İşçiler:** Ağır iş Web Worker’larda yürür. Worker sayısı `navigator.hardwareConcurrency` ile sınırlanır; tarayıcı çekirdek sabitlemeye (pinning) izin vermez. ESP32-S3’te UART okuyucunun çekirdek 0’a pinlenmesi (`xTaskCreatePinnedToCore`) firmware’de zaten vardır; bu, tarayıcıdaki NPU yolu değildir.
 - **Gizlilik:** Kareler ve sınıf skoru makineden çıkmaz; bulut yüklemesi yok. Elle içerik türü seçimi (otomatik / oyun / film / masaüstü) her zaman panelde vardır ve otomatik kararı ezer.
@@ -318,7 +318,7 @@ Durum PR #14 açıklaması, yorumları ve depo içeriğine göredir.
 | 10 | Ölü kod + yol haritası | Yapıldı | Bu belge yerini aldı |
 | 11 | Worker yakalama, mute/donmuş/siyah | Yapıldı; ölçüm tablosu `docs/capture-limits.md` (`ölçülmedi`) | Gerçek donanım/tarayıcı ölçümü → `docs/capture-limits.md` |
 | 12 | Arayüzsüz eklenti | Yapıldı; tek yakalama sahipliği eklendi (`lib/capture-ownership.ts`) | Yok |
-| 13 | ONNX içerik sınıfı | Yapıldı (bayrak kapalı, model yok) | NPU/WebNN uyarlama → P1.10; model → P2.4 |
+| 13 | ONNX içerik sınıfı | Yapıldı (`WebNN NPU → WASM/sezgisel`, opt-in WebGPU, politika motoru) | 285K + RTX 5070 ölçümü (**ölçülmedi**); model → P2.4 |
 | 14 | HeroUI denetimi | Yapıldı | Tema, erişilebilirlik → P1.5 |
 | 15 | Cursor kurulumu | Yapıldı | Yok |
 | 16 | Bağımlılıklar + güvenlik raporu | Yapıldı (`npm run audit` + `docs/security-report.md` güncellendi; `npm audit` 0) | Node 26 → P0.1 |

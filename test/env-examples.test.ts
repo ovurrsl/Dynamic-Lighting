@@ -26,7 +26,8 @@ test('.env.example and .env.local.example list the same variable names', () => {
     'LOG_LEVEL',
     'NEXT_PUBLIC_SITE_URL',
     'RATE_LIMIT_MAX',
-    'RATE_LIMIT_WINDOW_MS'
+    'RATE_LIMIT_WINDOW_MS',
+    'SECURITY_HSTS'
   ])
   const normalizedServer = server.replace(/\r\n/g, '\n')
   assert.equal(

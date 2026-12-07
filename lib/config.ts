@@ -1,3 +1,5 @@
+import { isHstsEnabled } from '#lib/security-headers'
+
 export interface AppConfig {
   nodeEnv: string
   isProduction: boolean
@@ -7,6 +9,7 @@ export interface AppConfig {
    * list on API responses when the request Origin is one of these values.
    */
   corsOrigins: string[]
+  security: { hsts: boolean }
   rateLimit: { max: number, windowMs: number }
   /**
    * Which request header holds the client address, and how many trusted proxy
@@ -58,6 +61,9 @@ export function loadConfig (env: EnvLike = process.env): AppConfig {
       isProduction,
       logLevel: env.LOG_LEVEL ?? (isProduction ? 'info' : 'debug'),
       corsOrigins: list(env.CORS_ORIGINS),
+      security: {
+        hsts: isHstsEnabled(env)
+      },
       rateLimit: {
         max: int(env.RATE_LIMIT_MAX, 60),
         windowMs: int(env.RATE_LIMIT_WINDOW_MS, 60_000)

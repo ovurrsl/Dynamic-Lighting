@@ -40,7 +40,7 @@ Bu kararlar her maddede geçerlidir. Bir madde bunlarla çelişiyorsa madde yanl
 | Eklenti | Chrome/Edge/Firefox, arayüzsüz; köken denetimi `sender.origin` ile | `extension/`, `lib/extension/external.ts` |
 | İçerik sınıfı | Kapalı bayrak; model yoksa sezgisel, varsa `onnxruntime-web` | `docs/content-model.md`, `lib/content-onnx.ts` |
 | Firmware | ESP32-S3, 1273 bayt RX tamponu, 16-bit zamansal dither, GRB | `AmbiFluxSerialAfx/AmbiFluxSerialAfx.ino` |
-| Güvenlik başlıkları | `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`; **CSP ve HSTS yok** | `next.config.ts` |
+| Güvenlik başlıkları | `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, nonce’lu katı **CSP** (`proxy.ts` + `lib/security-headers.ts`) ve isteğe bağlı **HSTS** (`SECURITY_HSTS=1`) | `next.config.ts`, `proxy.ts`, `lib/security-headers.ts` |
 | CORS | `CORS_ORIGINS` okunuyor, **hiçbir yanıta yazılmıyor** | `lib/config.ts` |
 | Wi-Fi / WebSocket taşıma | **Yok** | kodda `WebSocket` geçmiyor |
 | Tesla’ya özel kod | **Yok** (UA tespiti, yetenek tablosu yok) | kodda `Tesla` geçmiyor |

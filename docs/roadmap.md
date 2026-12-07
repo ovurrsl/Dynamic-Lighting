@@ -2,6 +2,14 @@
 
 Silinmeyen, bugün bağlı olmayan parçalar. Her biri kodda `TODO(roadmap):` ile işaretli.
 
+## Mimari kararlar
+
+- Birincil çözüm web uygulamasının kendisidir.
+- Tarayıcı eklentisi son çaredir. Yalnız bir eklenti API’si gerçekten zorunluysa kullanılır.
+- Eklentinin arayüzü yoktur. Popup, options sayfası ve sidebar yoktur. Native messaging yoktur.
+- Windows tepsi uygulaması ve yerel yardımcı reddedilmiştir.
+- HDMI ayrı bir üründür. Bu uygulamanın kapsamında değildir.
+
 ## CORS başlıkları
 
 `CORS_ORIGINS` okunup `config.corsOrigins` içinde duruyor. Hiçbir yanıt `Access-Control-Allow-Origin` yazmıyor. İstek `Origin` değeri listedeyse başlığı ekle; boş liste same-origin kalsın.

@@ -321,7 +321,7 @@ Durum PR #14 açıklaması, yorumları ve depo içeriğine göredir.
 | 13 | ONNX içerik sınıfı | Yapıldı (bayrak kapalı, model yok) | NPU/WebNN uyarlama → P1.10; model → P2.4 |
 | 14 | HeroUI denetimi | Yapıldı | Tema, erişilebilirlik → P1.5 |
 | 15 | Cursor kurulumu | Yapıldı | Yok |
-| 16 | Bağımlılıklar + güvenlik raporu | Yapıldı (`npm audit` 0) | Node 26 → P0.1; rutin → P0.5 |
+| 16 | Bağımlılıklar + güvenlik raporu | Yapıldı (`npm run audit` + `docs/security-report.md` güncellendi; `npm audit` 0) | Node 26 → P0.1 |
 | 17 | `agents/` tek kaynak | Yapıldı (`agents:check` geçiyor) | Yok |
 | 18 | README | Yapıldı | Her P0/P1 sonrası güncelle |
 | 19 | Lisansın kaldırılması | Yapıldı (Supabase dizini de silindi) | Koru: değişmez karar 7 |

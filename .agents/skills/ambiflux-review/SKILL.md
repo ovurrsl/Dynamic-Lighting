@@ -19,9 +19,11 @@ Do not report a pass you did not run. Quote the command and its exit status.
 ```bash
 npm test
 npm run typecheck
+npm run lint
+npm run audit
 ```
 
-`npm test` needs no network, database, or build. A failure there is a failure of the change.
+`npm test` needs no network, database, or build. `npm run audit` runs `npm audit --omit=dev --audit-level=high` and fails on high or critical vulnerabilities. A failure there is a failure of the change.
 
 ## When the diff touches them
 

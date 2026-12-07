@@ -2,14 +2,14 @@
 
 Bu belge AmbiFlux için **yönetici plandır**. Ajanlar (Antigravity, Cursor, bulut ajanları) ve insanlar işi buradaki sıraya göre seçer. Bir talimat dosyası veya issue bu belgeyle çelişirse bu belge geçerlidir; çelişki issue’da raporlanır.
 
-- Son güncelleme: 7 Aralık 2026 (Europe/Istanbul), dal `cursor/review-fixes-c4a8` (PR #14), taban `a37ed4a`.
+- Son güncelleme: 7 Aralık 2026 (Europe/Istanbul), dal `cursor/review-fixes-c4a8` (PR #14). P1.10 eklendi.
 - Kodda henüz bağlı olmayan ama silinmeyen parçalar `TODO(roadmap):` ile işaretlidir. Bugün üç yer var: `lib/config.ts` (CORS), `lib/engine/dither.ts` (8-bit dither), `extension/src/firefox-background.ts` (Firefox arka plan yakalama yok).
 
 ## Nasıl okunur
 
 - **Öncelik:** P0 = şimdi (PR #14 birleşmeden önce veya hemen ardından), P1 = sonra, P2 = daha sonra, P3 = fikir / önce ölç.
 - **Efor:** S ≤ 1 gün, M = 2–5 gün, L = 1–2 hafta veya daha fazla.
-- **Kaynak etiketleri:** `PR14-N` = PR #14 madde N (1–19), `YH-eski` = bu dosyanın önceki hâli, `İnceleme` = 6 Aralık kod incelemesi, `AçıkKaynak` = açık kaynak araştırması, `WebGPU` = WebGPU/WebGL araştırması, `Tesla` = Tesla tarayıcı kısıtları araştırması, `Yeni` = bu revizyonda eklendi.
+- **Kaynak etiketleri:** `PR14-N` = PR #14 madde N (1–19), `YH-eski` = bu dosyanın önceki hâli, `İnceleme` = 6 Aralık kod incelemesi, `AçıkKaynak` = açık kaynak araştırması, `WebGPU` = WebGPU/WebGL araştırması, `Tesla` = Tesla tarayıcı kısıtları araştırması, `Resul, 7 Ara 2026` = sahibin o günkü isteği, `Yeni` = bu revizyonda eklendi.
 - Her madde: **Hedef**, **Neden**, **Kabul / test**, **Efor**. “Bugün” satırı yalnız depoda doğrulanmış durumu yazar.
 
 ## Değişmez kararlar
@@ -112,12 +112,13 @@ Bu kararlar her maddede geçerlidir. Bir madde bunlarla çelişiyorsa madde yanl
   - Her karede `VideoFrame.timestamp` (veya yakalama zamanı) → örnekleme → yumuşatıcı çıkışı → seri `write()` tamamlanması zamanları tutulur; panel p50/p95 gecikme ve jitter gösterir.
   - Kare adımlama: yazıcı tel süresi + `REFERENCE_STRIP_SHOW_MS` penceresinden hızlı kare göndermez; kuyruk birikirse en eskiyi atar (en yeni kare kazanır). Bunu sahte saatli birim testi kanıtlar.
   - İsteğe bağlı firmware yankısı: Afx’e küçük bir sıra numarası / ACK; host RTT ölçer. Protokol değişikliği `lib/engine/protocol.ts` ve firmware’de aynı anda, test vektörüyle yapılır.
-  - Yumuşatma ön ayarları (film / oyun / masaüstü) ölçülen gecikmeyle belgelenir; içerik sınıfı açıksa ön ayar sınıfa göre seçilebilir.
+  - Yumuşatma ön ayarları (film / oyun / masaüstü) ölçülen gecikmeyle belgelenir. Otomatik seçim P1.10’dadır; bu madde ölçümü ve ön ayar tablosunu üretir, P1.10 onları uygular.
   - Hedef (gerçek donanımda ölçülecek): 60 Hz kaynakta p95 uçtan uca < 50 ms.
 - **Efor:** M–L.
 
 ### P1.2 WebGPU hızlandırma yolu (WebGL2 / Canvas 2D yedekli)
 - **Kaynak:** PR14-7 (yalnız önizleme yapıldı), WebGPU araştırması, Yeni.
+- **Not:** LED önizlemesinin WebGPU → WebGL2 → Canvas 2D basamağı PR14-7 ile zaten yapıldı; durumu P1.10 başlığı altında kayda geçti. Bu madde **yalnız yakalama örneklemesidir**, önizlemeyi yeniden yapmaz.
 - **Hedef:** Yakalama örneklemesini isteğe bağlı olarak GPU’ya almak: `importExternalTexture` ile kopyasız doku, compute shader ile kenar şeritlerini ortalama, yalnız 108 rengi `mapAsync` ile okuma.
 - **Neden:** Bugün yakalama karesi Canvas 2D ile 128×72’ye küçültülüp CPU’da okunuyor. 108 LED için bu genelde yeter; ama yüksek çözünürlükte tam kenar ortalaması, 120 Hz ve zayıf CPU’lu cihazlarda (Tesla MCU2) GPU yolu ana iş parçacığı ve CPU yükünü azaltabilir.
 - **Kabul / test:**
@@ -166,7 +167,7 @@ Bu kararlar her maddede geçerlidir. Bir madde bunlarla çelişiyorsa madde yanl
 ### P1.8 Firmware derlemesi ve test vektörleri
 - **Kaynak:** PR14-1, PR14-2, PR14-3, İnceleme (“Firmware vektörleri: `.ino` derlenmiyor”).
 - **Hedef:** `AmbiFluxSerialAfx.ino` her değişiklikte derlensin; host ve firmware aynı vektörlerle sınansın.
-- **Neden:** PR #14’e göre ESP32 derlemesi madde 1 ve 2’den sonra tekrarlanmadı. RX tamponu, dither ve GRB sırası host testleriyle sınanıyor ama firmware derlenmiyor.
+- **Neden:** 16-bit dither, 1273 bayt RX tamponu ve `NEO_GRB` firmware kodunda zaten vardır (P1.10’da kayda geçti). PR #14’e göre ESP32 derlemesi madde 1 ve 2’den sonra tekrarlanmadı; host testleri var, `.ino` derlenmiyor. Bu madde o doğrulamadır, özellikleri yeniden yazmaz.
 - **Kabul / test:** `arduino-cli compile` (ESP32-S3) belgelenmiş bir komutla geçer; Afx çerçeve, 16-bit dither ve GRB vektörleri hem `test/` hem firmware’de aynı dosyadan gelir. Gerçek donanımda 108 LED × 921600 baud bayt kaybı ölçümü kaydedilir.
 - **Efor:** M.
 
@@ -176,6 +177,42 @@ Bu kararlar her maddede geçerlidir. Bir madde bunlarla çelişiyorsa madde yanl
 - **Neden:** `PriorityMuxer` bugün yalnız eklentide (`extension/src/offscreen.ts`) kullanılıyor; web önce kararıyla sayfa yolu da aynı davranışı vermeli.
 - **Kabul / test:** Sayfa yolu `PriorityMuxer` kullanır; siyah/sessiz kaynak N sn sonra arka plan rengine düşer; sahte saatli test.
 - **Efor:** S–M.
+
+### P1.10 Bilgisayarın NPU (Neural Processing Unit) çekirdeklerini kullanarak içerik türüne göre (oyun, film, masaüstü) LED renk ayarlarını, gecikmeyi ve işleme yükünü otomatik ayarlayan yapay zekâ destekli modül
+
+- **Kaynak:** Resul, 7 Ara 2026.
+- Bu başlık üç işi bir arada tutar: (1) içerik türüne göre otomatik ayar, (2) önizlemenin donanım (GPU) hızlandırması, (3) ESP32 tarafındaki dither / tampon / GRB düzeltmeleri. (2) ve (3) kodda büyük ölçüde hazırdır; aşağıda “bugün / eksik” ayrımı var. Gecikme ölçümü ve kare adımlama P1.1’de kalır (yinelenmez). Yakalama örneklemesinin GPU yolu P1.2’de kalır (önizleme değildir). Firmware derlemesi ve donanım ölçümü P1.8’de kalır.
+
+#### 1) Yapay zekâ destekli uyarlama
+
+- **Hedef:** Oyun, film ve masaüstü içeriğine bakarak LED renk ayarlarını, gecikmeyi ve işleme yükünü otomatik seçen bir modül. Sınıf tespiti eldeki makinede, tercihen NPU (Neural Processing Unit) üzerinde çalışır.
+- **Neden:** Sınıflandırıcı iskeleti var ama sonucu motor ayarına bağlamıyor. Kullanıcı her içerik türünde yumuşatma, parlaklık ve yükü elle denemek zorunda.
+- **Bugün (depoda):** `lib/content-class.ts` sezgisel olarak `game` / `film` / `browser-desktop` üretir. `onnxruntime-web` yolu bayrak arkasındadır, önce WebGPU sonra WASM dener; depoda model dosyası yoktur (`docs/content-model.md`). Sınıf, yumuşatma / `outputHz` / renk ayarına bağlı değildir. WebNN çağrısı yoktur. `navigator.hardwareConcurrency` kullanılmaz.
+- **Tarayıcıda NPU’ya nasıl erişilir:** WebNN API’si (`navigator.ml.createContext`, seçenek `deviceType: 'npu'`). Bu bir Chromium API’sidir. 9 Ekim 2026 tarihli WebNN uyumluluk tablosuna göre Windows 11 24H2+ üzerinde `kWebNNOnnxRuntime` varsayılan açıktır ve NPU, Windows ML / ONNX Runtime ile seçilebilir; macOS’ta Core ML yolu vardır (NPU için ek özellik bayrağı). Bağlam yine de yok olabilir veya `createContext` reddedilebilir: özellik her zaman denenerek açılır. WebNN veya NPU yoksa sıra **WebGPU, sonra WASM/CPU**’dur (bugünkü `onnxruntime-web` yedekleri). Tesla araç tarayıcısında (Chromium 140 / 148) WebNN ve NPU çok büyük olasılıkla yoktur; yedek zorunludur, NPU varsayılmaz. Firefox ve Safari’de WebNN beklenmez.
+- **İşçiler:** Ağır iş Web Worker’larda yürür. Worker sayısı `navigator.hardwareConcurrency` ile sınırlanır; tarayıcı çekirdek sabitlemeye (pinning) izin vermez. ESP32-S3’te UART okuyucunun çekirdek 0’a pinlenmesi (`xTaskCreatePinnedToCore`) firmware’de zaten vardır; bu, tarayıcıdaki NPU yolu değildir.
+- **Gizlilik:** Kareler ve sınıf skoru makineden çıkmaz; bulut yüklemesi yok. Elle içerik türü seçimi (otomatik / oyun / film / masaüstü) her zaman panelde vardır ve otomatik kararı ezer.
+- **Deneme hedefi:** Resul’ün Intel Core Ultra 9 285K makinesi (bu işlemcide NPU vardır). WebNN + `deviceType: 'npu'` burada ölçülmeden “NPU çalışıyor” yazılmaz.
+- **Kabul / test:**
+  - Politika tablosu birim testi: her sınıf için beklenen renk / yumuşatma / hedef gecikme / örnekleme yükü (P1.1’in ürettiği ön ayarları kullanır).
+  - `deviceType: 'npu'` başarısız veya `navigator.ml` yokken WebGPU, o da yokken WASM/CPU yedeği; Tesla benzeri UA’da NPU denenmeden yedeğe geçilebilir.
+  - Bayrak kapalıyken veya model yokken sezgisel yeter; otomatik ayar yine çalışır.
+  - Elle seçim otomatik kararı ezer (test).
+  - Hiçbir kare veya tensör `fetch`/uzak uç noktaya gitmez (kod taraması + test).
+  - 285K üzerinde ölçüm: gerçekten NPU mu, yoksa yedek mi kullanıldı; sonuç P1.10 notuna yazılır.
+- **Efor:** L.
+- **İlgili maddeler:** Eski P2.3 (WebNN üçüncü sağlayıcı) bu maddeye **taşındı**. Gerçek model dosyası hâlâ P2.4’tedir; P1.10 model olmadan sezgiselle başlar.
+
+#### 2) WebGPU/WebGL önizlemenin donanım (GPU) hızlandırması
+
+- **Bugün:** Yapıldı (PR14-7). `lib/preview-tier.ts` ve `components/LedColorPreview.tsx` gerçek adaptör + `requestDevice` ister, cihaz kaybında WebGL2’ye, o yoksa Canvas 2D’ye düşer. Yakalama bu kararı paylaşmaz.
+- **Eksik:** Tesla’da önizleme basamağının ölçülmesi (P1.4). Yeni bir önizleme motoru yazılmaz.
+- **Efor:** — (kod hazır; ölçüm P1.4).
+
+#### 3) ESP32 tarafı: 16-bit dither, daha büyük tampon, düzeltilmiş GRB sıra
+
+- **Bugün (firmware’de var):** `AmbiFluxSerialAfx/AmbiFluxSerialAfx.ino` içinde 16-bit zamansal dither (`stepDither16`, `DITHER16_STEP 257`, host’taki `stepTemporalDither16` ile aynı), `RX_BUFFER_SIZE 1273` (657 baytlık kare + `show()` penceresi; varsayılan 256 değil), `NEO_GRB + NEO_KHZ800` (host varsayılan `colorOrder` mantıksal `"rgb"`; ikisi birden GRB yapılmaz). Okuma, çekirdek 0’daki ayrı FreeRTOS görevinde sürer; üç tampon, bekleyen kare varsa yenisi eskinin üzerine yazar.
+- **Eksik:** Bu üç özellik yeniden yazılmaz. Kalan iş P1.8’dir: `arduino-cli` derlemesi, ortak test vektörleri, 108 LED × 921600 baud donanım ölçümü. Stok Adalight için 8-bit host dither ayrıdır (P2.2) ve henüz bağlı değildir.
+- **Efor:** — (kod hazır; doğrulama P1.8).
 
 ---
 
@@ -196,11 +233,7 @@ Bu kararlar her maddede geçerlidir. Bir madde bunlarla çelişiyorsa madde yanl
 - **Efor:** M.
 
 ### P2.3 WebNN üçüncü sağlayıcı
-- **Kaynak:** YH-eski “WebNN”, PR14-13.
-- **Hedef:** İçerik sınıflandırıcıya WebGPU ve WASM’den sonra WebNN sağlayıcısı.
-- **Neden:** Tarayıcı içinde NPU kullanımının tek web yolu. Yerel NPU (Windows ML / DirectML) kapsam dışıdır; yerel uygulama yok.
-- **Kabul / test:** `onnxruntime-web` WebNN EP’si tespitle denenir, yoksa bugünkü sıra; sınıf çıktısı aynı. Model yine depoya girmez.
-- **Efor:** S–M (gerçek model gelince).
+- **Taşındı:** 7 Ara 2026’da P1.10 altına alındı (Resul; NPU / WebNN yolu orada). Bu madde artık ayrı iş değildir. Gerçek model dosyası P2.4’te kalır.
 
 ### P2.4 Gerçek içerik modeli
 - **Kaynak:** PR14-13, AçıkKaynak (“hazır açık lisanslı oyun/film/masaüstü modeli yok”).
@@ -261,6 +294,7 @@ Bu kararlar her maddede geçerlidir. Bir madde bunlarla çelişiyorsa madde yanl
 | 14 | Sayfa yolunda öncelik çoklayıcı yok | Kaynak susunca davranış eklentiden farklı | P1.9 |
 | 15 | Motor sınırı yazılı değil | HDMI ürünüyle ayrışma riski | P2.1 |
 | 16 | Güncelleme manifesti `0.0.0` | Yanıltıcı uç nokta | P2.6 |
+| 17 | Sınıf sonucu motor ayarına bağlı değil; WebNN yok | Otomatik renk/gecikme/yük ayarı yok | P1.10 |
 
 ## PR #14 maddeleri 1–19: izlenebilirlik
 
@@ -274,13 +308,13 @@ Durum PR #14 açıklaması, yorumları ve depo içeriğine göredir.
 | 4 | İstemci IP / hız sınırı | Yapıldı (`CLIENT_IP_HEADER`, `CLIENT_IP_HOPS`) | Çok süreç → P3 |
 | 5 | Lisans refresh yaşı | **Eskidi** (madde 19 lisansı kaldırdı) | Yok |
 | 6 | Eklenti köken daraltma | Yapıldı; kökenler `AMBIFLUX_EXTENSION_ORIGINS` ile | HTTPS zorunluluğu, izin gerekçeleri → P0.4 |
-| 7 | WebGPU önizleme | Yapıldı (önizleme) | Yakalama hızlandırma → P1.2 |
+| 7 | WebGPU önizleme | Yapıldı (önizleme; P1.10’da kayda geçti) | Yakalama hızlandırma → P1.2 |
 | 8 | Suspense / akış | Yapıldı (`test/panel-streaming.test.ts`) | Tesla bütçesi → P1.4 |
 | 9 | Barındırıcıdan bağımsızlık | Yapıldı (uygulama kodunda Vercel/Hostinger geçmiyor) | Koru: değişmez karar 5 |
 | 10 | Ölü kod + yol haritası | Yapıldı | Bu belge yerini aldı |
 | 11 | Worker yakalama, mute/donmuş/siyah | Yapıldı | Gerçek ölçüm → P0.7 |
 | 12 | Arayüzsüz eklenti | Yapıldı | Sahiplik → P0.7 |
-| 13 | ONNX içerik sınıfı | Yapıldı (bayrak kapalı, model yok) | WebNN → P2.3, model → P2.4 |
+| 13 | ONNX içerik sınıfı | Yapıldı (bayrak kapalı, model yok) | NPU/WebNN uyarlama → P1.10; model → P2.4 |
 | 14 | HeroUI denetimi | Yapıldı | Tema, erişilebilirlik → P1.5 |
 | 15 | Cursor kurulumu | Yapıldı | Yok |
 | 16 | Bağımlılıklar + güvenlik raporu | Yapıldı (`npm audit` 0) | Node 26 → P0.1; rutin → P0.5 |
@@ -288,7 +322,7 @@ Durum PR #14 açıklaması, yorumları ve depo içeriğine göredir.
 | 18 | README | Yapıldı | Her P0/P1 sonrası güncelle |
 | 19 | Lisansın kaldırılması | Yapıldı (Supabase dizini de silindi) | Koru: değişmez karar 7 |
 
-Önceki yol haritasının üç bölümü: “CORS başlıkları” → P0.3, “WebNN” → P2.3, “8-bit Adalight dither” → P2.2. “Mimari kararlar” → Değişmez kararlar.
+Önceki yol haritasının üç bölümü: “CORS başlıkları” → P0.3, “WebNN” → P1.10 (eski P2.3 buraya taşındı), “8-bit Adalight dither” → P2.2. “Mimari kararlar” → Değişmez kararlar.
 
 ## Reddedilen veya kapsam dışı
 

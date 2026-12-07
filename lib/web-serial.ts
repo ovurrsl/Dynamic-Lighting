@@ -2,6 +2,7 @@ import { resolveLayout, type EngineConfig } from '#lib/engine/config'
 import { createColorOrder } from '#lib/engine/order'
 import { HEADER_SIZE, encodeAfx, frameSize } from '#lib/engine/protocol'
 import { REFERENCE_STRIP_SHOW_MS, createSerialWriter, type SerialWriter, type SerialWriterStats } from '#lib/engine/serial'
+import type { LedColors, LedRect } from '#lib/engine/types'
 import { allocLedColors } from '#lib/engine/types'
 import { encodeLinear16 } from '#lib/light'
 
@@ -58,6 +59,52 @@ function describeSerialError (error: unknown): string {
   return raw
 }
 
+function encodeResolvedColors (
+  config: EngineConfig,
+  rects: readonly LedRect[],
+  colors: LedColors
+): Uint8Array {
+  const leds = rects.length
+  const order = createColorOrder(leds, {
+    order: config.colorOrder.order,
+    ...(config.colorOrder.overrides === undefined ? {} : { overrides: config.colorOrder.overrides })
+  })
+  order.apply(colors)
+  const wire = new Uint8Array(frameSize('Afx', leds))
+  const payload = wire.subarray(HEADER_SIZE, HEADER_SIZE + leds * 6)
+  encodeLinear16(colors, payload)
+  encodeAfx(payload, wire)
+  return wire
+}
+
+function clampLinear01 (v: number): number {
+  return Number.isFinite(v) ? (v < 0 ? 0 : v > 1 ? 1 : v) : 0
+}
+
+/**
+ * Encodes one per-LED linear RGB `[0..1]` buffer into an `Afx` wire packet for
+ * the configured strip geometry, channel order, and blacklist.
+ */
+export function buildLedColorsAfxFrame (
+  config: EngineConfig,
+  sourceColors: LedColors
+): Uint8Array {
+  const rects = resolveLayout(config)
+  const leds = rects.length
+  const colors = allocLedColors(leds)
+  for (let i = 0; i < leds; i++) {
+    const rect = rects[i]
+    if (rect === undefined || rect.xMax <= rect.xMin || rect.yMax <= rect.yMin) continue
+    const off = i * 3
+    if (off + 2 < sourceColors.length) {
+      colors[off] = clampLinear01(sourceColors[off]!)
+      colors[off + 1] = clampLinear01(sourceColors[off + 1]!)
+      colors[off + 2] = clampLinear01(sourceColors[off + 2]!)
+    }
+  }
+  return encodeResolvedColors(config, rects, colors)
+}
+
 /**
  * Encodes one solid linear RGB `[0..1]` frame into an `Afx` wire packet for
  * the configured strip geometry, channel order, and blacklist.
@@ -69,7 +116,9 @@ export function buildSolidAfxFrame (
   const rects = resolveLayout(config)
   const leds = rects.length
   const colors = allocLedColors(leds)
-  const [r, g, b] = linear
+  const r = clampLinear01(linear[0])
+  const g = clampLinear01(linear[1])
+  const b = clampLinear01(linear[2])
   for (let i = 0; i < leds; i++) {
     const rect = rects[i]
     if (rect === undefined || rect.xMax <= rect.xMin || rect.yMax <= rect.yMin) continue
@@ -78,16 +127,7 @@ export function buildSolidAfxFrame (
     colors[off + 1] = g
     colors[off + 2] = b
   }
-  const order = createColorOrder(leds, {
-    order: config.colorOrder.order,
-    ...(config.colorOrder.overrides === undefined ? {} : { overrides: config.colorOrder.overrides })
-  })
-  order.apply(colors)
-  const wire = new Uint8Array(frameSize('Afx', leds))
-  const payload = wire.subarray(HEADER_SIZE, HEADER_SIZE + leds * 6)
-  encodeLinear16(colors, payload)
-  encodeAfx(payload, wire)
-  return wire
+  return encodeResolvedColors(config, rects, colors)
 }
 
 export interface DirectSerialLink {

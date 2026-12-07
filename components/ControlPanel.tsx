@@ -53,8 +53,13 @@ import {
   type LocalPreset
 } from '#lib/local-presets'
 import {
+  renderCalibrationColors,
+  type CalibrationMode
+} from '#lib/engine/calibration'
+import {
   DEFAULT_ENGINE_CONFIG,
   configLedCount,
+  resolveLayout,
   type EngineConfig
 } from '#lib/engine/config'
 import type { EffectParams } from '#lib/engine/effects'
@@ -63,7 +68,7 @@ import type { AmbientOutputRunner, BrowserCapture, CaptureTelemetry } from '#lib
 import type { ColorControlMode, SolidColorCommand } from '#lib/extension/messages'
 import { sendColorCommand, startExtensionCapture, stopEngine } from '#lib/extension-client'
 import { clamp01 } from '#lib/light'
-import { buildSolidAfxFrame, createDirectSerialLink, type DirectSerialSnapshot } from '#lib/web-serial'
+import { buildLedColorsAfxFrame, buildSolidAfxFrame, createDirectSerialLink, type DirectSerialSnapshot } from '#lib/web-serial'
 
 const LocalPresetsCard = dynamic(
   () => import('#components/LocalPresetsCard').then((mod) => mod.LocalPresetsCard),
@@ -169,7 +174,13 @@ export function ControlPanel () {
   const [subtitleMaskEnabled, setSubtitleMaskEnabled] = useState(false)
   const [smartLetterboxEnabled, setSmartLetterboxEnabled] = useState(false)
   const [flashGuardEnabled, setFlashGuardEnabled] = useState(false)
+  const [calibrationMode, setCalibrationMode] = useState<CalibrationMode>('off')
+  const [calibrationSingleIndex, setCalibrationSingleIndex] = useState(0)
+  const [calibrationChaseStep, setCalibrationChaseStep] = useState(0)
   const classWorkerRef = useRef<Worker | null>(null)
+  const calibrationModeRef = useRef<CalibrationMode>('off')
+  calibrationModeRef.current = calibrationMode
+  const prevCalibrationModeRef = useRef<CalibrationMode>('off')
 
   const mountedRef = useRef(true)
   const colorSeqRef = useRef(0)
@@ -260,7 +271,7 @@ export function ControlPanel () {
         flashGuardEnabled
       },
       onWireFrame: (wireFrame, meta) => {
-        if (!firmwareFlashingRef.current && directSerialLink.snapshot().connected) {
+        if (!firmwareFlashingRef.current && calibrationModeRef.current === 'off' && directSerialLink.snapshot().connected) {
           if (meta?.urgent === true) {
             void directSerialLink.sendUrgentFrame(wireFrame)
           } else {
@@ -549,7 +560,7 @@ export function ControlPanel () {
             enabled: isEnabled,
             solidLinear: activeMode === 'solid' ? toLinearTuple(color, brightness) : null,
             onWireFrame: (wireFrame, meta) => {
-              if (!firmwareFlashingRef.current && directSerialLink.snapshot().connected) {
+              if (!firmwareFlashingRef.current && calibrationModeRef.current === 'off' && directSerialLink.snapshot().connected) {
                 if (meta?.urgent === true) {
                   void directSerialLink.sendUrgentFrame(wireFrame)
                 } else {
@@ -610,6 +621,78 @@ export function ControlPanel () {
     effectiveConfig,
     isEnabled,
     targetOutputHz
+  ])
+
+  useEffect(() => {
+    if (calibrationMode !== 'chase') return
+    let timer: number | null = null
+    const start = () => {
+      if (timer !== null) return
+      timer = window.setInterval(() => {
+        setCalibrationChaseStep((step) => (step + 1) % 10000)
+      }, 120)
+    }
+    const stop = () => {
+      if (timer !== null) {
+        window.clearInterval(timer)
+        timer = null
+      }
+    }
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') stop()
+      else start()
+    }
+    handleVisibility()
+    document.addEventListener('visibilitychange', handleVisibility)
+    return () => {
+      stop()
+      document.removeEventListener('visibilitychange', handleVisibility)
+    }
+  }, [calibrationMode])
+
+  useEffect(() => {
+    const prevMode = prevCalibrationModeRef.current
+    prevCalibrationModeRef.current = calibrationMode
+    if (firmwareFlashingRef.current || !directSerial.connected) return
+
+    if (calibrationMode === 'off') {
+      if (
+        prevMode !== 'off' &&
+        !browserCaptureRunningRef.current &&
+        ambientRunnerRef.current === null &&
+        !standaloneActiveRef.current
+      ) {
+        const linear: [number, number, number] = isEnabled && activeMode === 'solid'
+          ? toLinearTuple(color, brightness)
+          : [0, 0, 0]
+        void directSerialLink.sendUrgentFrame(buildSolidAfxFrame(draftConfig, linear))
+      }
+      return
+    }
+
+    const rects = resolveLayout(draftConfig)
+    const colors = renderCalibrationColors(
+      rects,
+      { mode: calibrationMode, singleIndex: calibrationSingleIndex, chaseStep: calibrationChaseStep },
+      Math.max(0.15, brightness / 100)
+    )
+    const frame = buildLedColorsAfxFrame(draftConfig, colors)
+    if (calibrationMode === 'chase' && prevMode === 'chase') {
+      directSerialLink.sendFrame(frame)
+    } else {
+      void directSerialLink.sendUrgentFrame(frame)
+    }
+  }, [
+    activeMode,
+    brightness,
+    calibrationChaseStep,
+    calibrationMode,
+    calibrationSingleIndex,
+    color,
+    directSerial.connected,
+    directSerialLink,
+    draftConfig,
+    isEnabled
   ])
 
   // Cloud Presets state
@@ -1223,6 +1306,11 @@ export function ControlPanel () {
     onSubtitleMaskChange: handleSubtitleMaskChange,
     onSmartLetterboxChange: handleSmartLetterboxChange,
     onFlashGuardChange: handleFlashGuardChange,
+    calibrationMode,
+    calibrationSingleIndex,
+    calibrationChaseStep,
+    onCalibrationModeChange: setCalibrationMode,
+    onCalibrationSingleIndexChange: setCalibrationSingleIndex,
     telemetry: browserCaptureRunning ? captureTelemetry : null,
     serialStats,
     repickHint,

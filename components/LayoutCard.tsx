@@ -44,6 +44,16 @@ import {
   type LayoutConfig,
   type SmoothingConfig
 } from '#lib/engine/config'
+import {
+  applyQuickStart,
+  calibrationCssAt,
+  makeLedIndexStart,
+  mirrorRearMount,
+  nudgeStartOffset,
+  reverseDirection,
+  type CalibrationMode,
+  type CalibrationState
+} from '#lib/engine/calibration'
 import type { EffectKind } from '#lib/engine/effects'
 import {
   CORNERS,
@@ -258,6 +268,23 @@ const BACKEND_LABEL: Record<InferenceBackend, string> = {
   heuristic: 'Sezgisel (GPU %0)'
 }
 
+const CALIBRATION_MODES: readonly CalibrationMode[] = ['off', 'marker', 'chase', 'edges', 'single']
+
+const CALIBRATION_MODE_LABEL: Record<CalibrationMode, string> = {
+  off: 'Kapalı',
+  marker: 'İşaretçi (0→1→2)',
+  chase: 'Koşan ışık',
+  edges: '4 Kenar rengi',
+  single: 'Tek LED'
+}
+
+const CALIBRATION_LEGEND: Record<Exclude<CalibrationMode, 'off'>, string> = {
+  marker: 'Beyaz = LED 0 · Yeşil = 1–3 · Kırmızı = 4–6 · Mavi = Son LED',
+  chase: 'Hareket eden beyaz başlık şeridin fiziksel akış yönünü gösterir.',
+  edges: 'Üst = Kırmızı · Sağ = Yeşil · Alt = Mavi · Sol = Sarı (kenar hizası kontrolü)',
+  single: 'Seçilen tek LED beyaz, komşuları kehribar yanar; tıkladığınız veya kaydırdığınız piksel hemen yanar.'
+}
+
 export interface MonitorPreviewProps {
   colorHex: string
   srgb: { r: number, g: number, b: number }
@@ -309,6 +336,11 @@ export interface MonitorPreviewProps {
   onSubtitleMaskChange: (enabled: boolean) => void
   onSmartLetterboxChange: (enabled: boolean) => void
   onFlashGuardChange: (enabled: boolean) => void
+  calibrationMode: CalibrationMode
+  calibrationSingleIndex: number
+  calibrationChaseStep: number
+  onCalibrationModeChange: (mode: CalibrationMode) => void
+  onCalibrationSingleIndexChange: (index: number) => void
   telemetry: CaptureTelemetry | null
   serialStats: SerialWriterStats | null
   repickHint: string | null
@@ -630,6 +662,37 @@ export function LayoutCard ({
 
   const renderMonitorStage = () => {
     if (shown === null) return null
+    const handleLedClick = layout.kind === 'classic'
+      ? (index: number) => {
+          patchLayout(makeLedIndexStart(layout, index))
+          setNotice({
+            status: 'accent',
+            text: `LED ${index} artık başlangıç noktası (LED 0). Kaydetmek için Uygula'ya basın.`
+          })
+        }
+      : undefined
+
+    if (preview !== undefined && preview.calibrationMode !== 'off') {
+      const calState: CalibrationState = {
+        mode: preview.calibrationMode,
+        singleIndex: preview.calibrationSingleIndex,
+        chaseStep: preview.calibrationChaseStep
+      }
+      const clampedSingle = Math.max(0, Math.min(Math.max(0, shown.rects.length - 1), preview.calibrationSingleIndex))
+      return (
+        <LedFrame
+          aspectRatio={aspectRatio}
+          colorAt={(index, count) => calibrationCssAt(index, count, shown.rects[index], calState)}
+          highlightedIndex={preview.calibrationMode === 'single' ? clampedSingle : null}
+          label={`${shown.rects.length} LED kalibrasyon testi`}
+          outlineFirst
+          rects={shown.rects}
+          showDirectionOverlay
+          onSelectLed={handleLedClick}
+        />
+      )
+    }
+
     if (showWireOrder || preview === undefined) {
       return (
         <LedFrame
@@ -638,6 +701,8 @@ export function LayoutCard ({
           label={`${shown.rects.length} LED'in kablo sırası ve örnekleme bölgeleri`}
           outlineFirst
           rects={shown.rects}
+          showDirectionOverlay={showWireOrder}
+          onSelectLed={showWireOrder ? handleLedClick : undefined}
         />
       )
     }
@@ -1229,6 +1294,160 @@ export function LayoutCard ({
                 />
               </div>
 
+              <Surface className="flex flex-col gap-3 rounded-xl border border-border/50 p-4" variant="secondary">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-sm font-medium">Kolay Başlangıç ve Yön Sihirbazı</span>
+                  <Chip color="default" size="sm" variant="soft">
+                    <Chip.Label>
+                      {`${CORNER_LABEL[layout.start]} · ${layout.clockwise ? 'Saat yönünde ↻' : 'Saat yönü tersi ↺'} · kaydırma ${layout.offset ?? 0}`}
+                    </Chip.Label>
+                  </Chip>
+                </div>
+
+                {preview !== undefined && (
+                  <div className="flex flex-col gap-2">
+                    <span className="text-xs text-muted">Canlı şerit testi (önizleme + bağlı USB şerit)</span>
+                    <div className="flex flex-wrap gap-2">
+                      {CALIBRATION_MODES.map((mode) => (
+                        <Button
+                          className={touchSized ? 'min-h-11' : undefined}
+                          key={mode}
+                          size="sm"
+                          variant={preview.calibrationMode === mode ? 'primary' : 'secondary'}
+                          onPress={() => preview.onCalibrationModeChange(mode)}
+                        >
+                          {CALIBRATION_MODE_LABEL[mode]}
+                        </Button>
+                      ))}
+                    </div>
+                    {preview.calibrationMode !== 'off' && (
+                      <p className="text-xs text-muted" role="status">
+                        {CALIBRATION_LEGEND[preview.calibrationMode]}
+                      </p>
+                    )}
+                    {preview.calibrationMode === 'single' && shown !== null && shown.rects.length > 0 && (
+                      <div className="flex flex-wrap items-end gap-3 pt-1">
+                        <Slider
+                          className="min-w-48 flex-1"
+                          maxValue={Math.max(0, shown.rects.length - 1)}
+                          minValue={0}
+                          step={1}
+                          value={Math.max(0, Math.min(shown.rects.length - 1, preview.calibrationSingleIndex))}
+                          onChange={(value) => preview.onCalibrationSingleIndexChange(value as number)}
+                        >
+                          <Label>Tek LED konumu</Label>
+                          <Slider.Output>
+                            {`LED ${Math.max(0, Math.min(shown.rects.length - 1, preview.calibrationSingleIndex))}`}
+                          </Slider.Output>
+                          <Slider.Track>
+                            <Slider.Fill />
+                            <Slider.Thumb />
+                          </Slider.Track>
+                        </Slider>
+                        <div className="flex items-center gap-2">
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onPress={() => {
+                              const count = shown.rects.length
+                              preview.onCalibrationSingleIndexChange(
+                                ((preview.calibrationSingleIndex - 1) % count + count) % count
+                              )
+                            }}
+                          >
+                            ◀ -1
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onPress={() => {
+                              const count = shown.rects.length
+                              preview.onCalibrationSingleIndexChange((preview.calibrationSingleIndex + 1) % count)
+                            }}
+                          >
+                            +1 ▶
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex flex-col gap-2">
+                  <span className="text-xs text-muted">Hızlı başlangıç noktası (LED 0)</span>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onPress={() => patchLayout(applyQuickStart(layout, layout.clockwise ? 'top-left-cw' : 'top-left-ccw'))}
+                    >
+                      Sol üst
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onPress={() => patchLayout(applyQuickStart(layout, layout.clockwise ? 'top-right-cw' : 'top-right-ccw'))}
+                    >
+                      Sağ üst
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onPress={() => patchLayout(applyQuickStart(layout, layout.clockwise ? 'bottom-right-cw' : 'bottom-right-ccw'))}
+                    >
+                      Sağ alt
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onPress={() => patchLayout(applyQuickStart(layout, layout.clockwise ? 'bottom-left-cw' : 'bottom-left-ccw'))}
+                    >
+                      Sol alt
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onPress={() => patchLayout(applyQuickStart(layout, layout.clockwise ? 'bottom-center-cw' : 'bottom-center-ccw'))}
+                    >
+                      Alt orta
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onPress={() => patchLayout(reverseDirection(layout))}
+                  >
+                    Yönü ters çevir (↻ ↔ ↺)
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onPress={() => patchLayout(mirrorRearMount(layout))}
+                  >
+                    Arkadan montaj yaptım (Sol ↔ Sağ)
+                  </Button>
+                  <div className="flex items-center gap-1.5">
+                    {([-5, -1, 1, 5] as const).map((delta) => (
+                      <Button
+                        key={delta}
+                        size="sm"
+                        variant="secondary"
+                        onPress={() => patchLayout(nudgeStartOffset(layout, delta))}
+                      >
+                        {delta > 0 ? `+${delta}` : `${delta}`}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+
+                <p className="text-xs text-muted">
+                  Önizlemede herhangi bir LED&apos;e tıklayarak onu doğrudan LED 0 yapabilirsiniz (ekrana önden bakış).
+                </p>
+              </Surface>
+
               <div className="flex flex-wrap items-end gap-4">
                 <Select
                   className="w-40"
@@ -1722,7 +1941,7 @@ export function LayoutCard ({
                   </Select>
                 </div>
 
-                <div className="flex flex-wrap items-end gap-4">
+              <div className="flex flex-wrap items-end gap-4">
                   {smoothingMode !== 'asymmetric' && (
                     <NumberField
                       maxValue={5000}

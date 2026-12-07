@@ -395,3 +395,37 @@ test('ambient effect selector and live NPU diagnostic readout smoke check', asyn
 
   await assertCleanRuntime(page, diag)
 })
+
+test('LED start position and direction calibration wizard smoke check', async ({ page }) => {
+  const diag = attachRuntimeGuards(page)
+
+  await page.goto('/')
+
+  await expect(page.getByText('Kolay Başlangıç ve Yön Sihirbazı')).toBeVisible()
+
+  // Activate Marker (İşaretçi) mode and verify legend + front-view overlay in SVG
+  await page.getByRole('button', { name: 'İşaretçi (0→1→2)' }).click()
+  await expect(page.getByText('Beyaz = LED 0 · Yeşil = 1–3 · Kırmızı = 4–6 · Mavi = Son LED')).toBeVisible()
+  await expect(page.getByText('Önden bakış (ekrana bakarken)')).toBeVisible()
+
+  // Switch to 4 Kenar rengi mode
+  await page.getByRole('button', { name: '4 Kenar rengi' }).click()
+  await expect(page.getByText(/Üst = Kırmızı · Sağ = Yeşil · Alt = Mavi · Sol = Sarı/)).toBeVisible()
+
+  // Apply Bottom-center quick preset -> sağ alt · Saat yönünde ↻ · kaydırma 17
+  await page.getByRole('button', { name: 'Alt orta' }).click()
+  await expect(page.getByText('sağ alt · Saat yönünde ↻ · kaydırma 17')).toBeVisible()
+
+  // Reverse direction while keeping physical LED 0
+  await page.getByRole('button', { name: 'Yönü ters çevir (↻ ↔ ↺)' }).click()
+  await expect(page.getByText(/Saat yönü tersi ↺/)).toBeVisible()
+
+  // Mirror rear mount (left <-> right)
+  await page.getByRole('button', { name: 'Arkadan montaj yaptım (Sol ↔ Sağ)' }).click()
+  await expect(page.getByText(/sol alt · Saat yönünde ↻/)).toBeVisible()
+
+  // Return calibration test mode to Kapalı
+  await page.getByRole('button', { name: 'Kapalı', exact: true }).click()
+
+  await assertCleanRuntime(page, diag)
+})

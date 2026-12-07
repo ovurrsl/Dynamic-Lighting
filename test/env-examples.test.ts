@@ -28,7 +28,12 @@ test('.env.example and .env.local.example list the same variable names', () => {
     'RATE_LIMIT_MAX',
     'RATE_LIMIT_WINDOW_MS'
   ])
-  assert.equal(server.includes('AMBIFLUX_EXTENSION_ORIGINS=\n') || server.endsWith('AMBIFLUX_EXTENSION_ORIGINS='), true)
+  const normalizedServer = server.replace(/\r\n/g, '\n')
+  assert.equal(
+    normalizedServer.includes('AMBIFLUX_EXTENSION_ORIGINS=\n') ||
+      normalizedServer.endsWith('AMBIFLUX_EXTENSION_ORIGINS='),
+    true
+  )
   assert.equal(server.includes('vercel.app'), false)
   assert.equal(local.includes('hostingersite.com'), false)
   assert.equal(server.includes('LICENCE_'), false)

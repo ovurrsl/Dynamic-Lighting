@@ -61,8 +61,9 @@ export default function TermsPage () {
             LED denetleyici aygıtına renk kareleri gönderir.
           </li>
           <li>
-            Lisans etkinleştirme ve bulut profil eşitleme özelliklerini kullandığınızda yalnızca
-            lisans belirteci, cihaz parmak izi ve kayıtlı yerleşim ayarları işlenir.
+            Uygulama tamamen ücretsizdir; kullanıcı hesabı, lisans anahtarı veya veritabanı
+            kullanılmaz. Monitör profilleri yalnızca tarayıcınızın <code>localStorage</code>{' '}
+            alanında saklanır.
           </li>
         </ul>
       </section>

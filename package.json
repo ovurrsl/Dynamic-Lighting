@@ -7,6 +7,12 @@
   "engines": {
     "node": "26.x"
   },
+  "browserslist": [
+    "chrome >= 120",
+    "edge >= 120",
+    "firefox >= 121",
+    "safari >= 17.4"
+  ],
   "scripts": {
     "dev": "next dev",
     "build": "next build",

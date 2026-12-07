@@ -53,9 +53,9 @@ export default function AboutPage () {
             gecikmeli kare aktarır.
           </li>
           <li>
-            <strong className="font-medium text-foreground">Lisans ve Profiller:</strong> Ed25519
-            imzalı cihaz aktivasyonu ve monitör kalibrasyon profilleri için isteğe bağlı bulut
-            API&apos;si sunar.
+            <strong className="font-medium text-foreground">Yerel Profiller ve Ücretsiz Kullanım:</strong>{' '}
+            Tüm özellikler ücretsizdir; kullanıcı hesabı, lisans anahtarı veya bulut veritabanı
+            gerektirmez. Profiller yalnızca tarayıcınızın <code>localStorage</code> alanında tutulur.
           </li>
         </ul>
       </section>

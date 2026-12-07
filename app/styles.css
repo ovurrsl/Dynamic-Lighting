@@ -1,8 +1,57 @@
+@layer theme, base, components, utilities;
+
 /*
- * Tailwind first, then HeroUI. Do not redeclare the `dark` variant: @heroui/styles
- * already matches .dark, [data-theme="dark"], and prefers-color-scheme.
- * Do not override HeroUI tokens or component classes here. Layout utilities
- * live on the components. Theme changes go through HeroUI's own theme CSS.
+ * Tailwind first, then HeroUI primitives and only the HeroUI component
+ * stylesheets actually used by this app. Do not redeclare the `dark` variant
+ * or override HeroUI tokens or component classes here.
  */
 @import "tailwindcss";
-@import "@heroui/styles";
+@import "tw-animate-css";
+
+@import "@heroui/styles/base" layer(base);
+@import "@heroui/styles/base/scrollbar.css" layer(base);
+
+@import "@heroui/styles/components/close-button.css" layer(components);
+@import "@heroui/styles/components/description.css" layer(components);
+@import "@heroui/styles/components/error-message.css" layer(components);
+@import "@heroui/styles/components/field-error.css" layer(components);
+@import "@heroui/styles/components/label.css" layer(components);
+
+@import "@heroui/styles/components/disclosure.css" layer(components);
+@import "@heroui/styles/components/button.css" layer(components);
+
+@import "@heroui/styles/components/list-box-item.css" layer(components);
+@import "@heroui/styles/components/list-box-section.css" layer(components);
+@import "@heroui/styles/components/list-box.css" layer(components);
+
+@import "@heroui/styles/components/color-area.css" layer(components);
+@import "@heroui/styles/components/color-picker.css" layer(components);
+@import "@heroui/styles/components/color-slider.css" layer(components);
+@import "@heroui/styles/components/color-swatch.css" layer(components);
+@import "@heroui/styles/components/color-swatch-picker.css" layer(components);
+@import "@heroui/styles/components/color-input-group.css" layer(components);
+@import "@heroui/styles/components/color-field.css" layer(components);
+
+@import "@heroui/styles/components/slider.css" layer(components);
+@import "@heroui/styles/components/switch.css" layer(components);
+@import "@heroui/styles/components/chip.css" layer(components);
+
+@import "@heroui/styles/components/alert.css" layer(components);
+@import "@heroui/styles/components/spinner.css" layer(components);
+@import "@heroui/styles/components/toast.css" layer(components);
+
+@import "@heroui/styles/components/input.css" layer(components);
+@import "@heroui/styles/components/input-group.css" layer(components);
+@import "@heroui/styles/components/number-field.css" layer(components);
+@import "@heroui/styles/components/textfield.css" layer(components);
+
+@import "@heroui/styles/components/card.css" layer(components);
+@import "@heroui/styles/components/surface.css" layer(components);
+
+@import "@heroui/styles/components/popover.css" layer(components);
+@import "@heroui/styles/components/select.css" layer(components);
+@import "@heroui/styles/components/typography.css" layer(components);
+
+@import "@heroui/styles/themes/default" layer(theme);
+@import "@heroui/styles/utilities";
+@import "@heroui/styles/variants";

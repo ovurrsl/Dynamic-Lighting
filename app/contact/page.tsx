@@ -27,8 +27,8 @@ export default function ContactPage () {
       <header className="flex flex-col gap-2">
         <h1 className="text-2xl font-semibold">İletişim</h1>
         <p className="text-sm leading-relaxed text-muted">
-          Donanım uyumluluğu, lisans aktivasyonu, hata bildirimleri veya güvenlik geri bildirimleri
-          için aşağıdaki kanallardan ulaşabilirsiniz.
+          Donanım uyumluluğu, ekran yakalama, hata bildirimleri veya güvenlik geri bildirimleri için
+          aşağıdaki kanallardan ulaşabilirsiniz.
         </p>
       </header>
 

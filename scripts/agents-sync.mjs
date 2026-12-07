@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url'
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const BANNER = 'GENERATED from agents/ — edit there, run npm run agents:sync'
 
-export function splitFrontmatter (text) {
+export function splitFrontmatter (rawText) {
+  const text = rawText.replace(/\r\n/g, '\n')
   if (!text.startsWith('---\n')) return { meta: {}, body: text }
   const end = text.indexOf('\n---\n', 4)
   if (end === -1) return { meta: {}, body: text }
@@ -43,7 +44,8 @@ function yaml (obj) {
   }).join('\n')
 }
 
-function injectBanner (source) {
+function injectBanner (rawSource) {
+  const source = rawSource.replace(/\r\n/g, '\n')
   const mark = `<!-- ${BANNER} -->\n`
   const stripped = source.replace(new RegExp(`<!-- ${BANNER.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} -->\\n`, 'g'), '')
   if (stripped.startsWith('---\n')) {
@@ -107,11 +109,11 @@ export function buildTree () {
     }
   }
 
-  const mcp = readFileSync(join(root, 'agents/mcp/servers.json'), 'utf8').trim() + '\n'
+  const mcp = readFileSync(join(root, 'agents/mcp/servers.json'), 'utf8').replace(/\r\n/g, '\n').trim() + '\n'
   files.set(join(root, '.cursor/mcp.json'), mcp)
   files.set(join(root, '.agents/mcp_config.json'), mcp)
 
-  const base = readFileSync(join(root, 'agents/AGENTS.base.md'), 'utf8')
+  const base = readFileSync(join(root, 'agents/AGENTS.base.md'), 'utf8').replace(/\r\n/g, '\n')
   const index = [
     '## Rules',
     ...ruleNames.map((name) => `- \`agents/rules/${name}\``),
@@ -141,15 +143,18 @@ function writeTree (files) {
 function checkTree (files) {
   const problems = []
   for (const [path, contents] of files) {
-    let current
+    let rawCurrent
     try {
-      current = readFileSync(path)
+      rawCurrent = readFileSync(path)
     } catch {
       problems.push(`missing ${relative(root, path)}`)
       continue
     }
-    const expected = Buffer.isBuffer(contents) ? contents : Buffer.from(contents)
-    if (!current.equals(expected)) problems.push(`differs ${relative(root, path)}`)
+    const current = rawCurrent.toString('utf8').replace(/\r\n/g, '\n')
+    const expected = Buffer.isBuffer(contents)
+      ? contents.toString('utf8').replace(/\r\n/g, '\n')
+      : contents.replace(/\r\n/g, '\n')
+    if (current !== expected) problems.push(`differs ${relative(root, path)}`)
   }
   return problems
 }

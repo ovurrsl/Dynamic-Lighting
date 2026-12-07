@@ -15,7 +15,8 @@ export const CAPTURE_GRID_W = 128
 export const CAPTURE_GRID_H = 72
 
 const OUTPUT_HZ = 120
-const TICK_MS = 4
+const WORKER_TICK_MS = 8
+const FALLBACK_TICK_MS = 4
 const FALLBACK_CAPTURE_MS = 16
 const PREVIEW_INTERVAL_MS = 66
 
@@ -370,6 +371,86 @@ type VideoWithRvfc = HTMLVideoElement & {
   cancelVideoFrameCallback?: (handle: number) => void
 }
 
+interface CaptureVideoFrame {
+  close (): void
+}
+
+interface TrackProcessorInstance {
+  readonly readable: ReadableStream<CaptureVideoFrame>
+}
+
+type TrackProcessorCtor = new (init: { track: MediaStreamTrack; maxBufferSize?: number }) => TrackProcessorInstance
+
+type CanvasContext2DLike = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D
+
+function getTrackProcessorCtor (): TrackProcessorCtor | null {
+  const ctor = (globalThis as { MediaStreamTrackProcessor?: unknown }).MediaStreamTrackProcessor
+  return typeof ctor === 'function' ? (ctor as TrackProcessorCtor) : null
+}
+
+function isDocumentHidden (): boolean {
+  const doc = (globalThis as { document?: { hidden?: boolean } }).document
+  return doc?.hidden === true
+}
+
+function createSurfaceContext (): CanvasContext2DLike | null {
+  const OffscreenCtor = (globalThis as { OffscreenCanvas?: typeof OffscreenCanvas }).OffscreenCanvas
+  if (typeof OffscreenCtor === 'function') {
+    const oc = new OffscreenCtor(CAPTURE_GRID_W, CAPTURE_GRID_H)
+    const ctx = oc.getContext('2d', { willReadFrequently: true })
+    if (ctx !== null) return ctx
+  }
+  const doc = (globalThis as { document?: Document }).document
+  if (doc !== undefined && typeof doc.createElement === 'function') {
+    const canvas = doc.createElement('canvas')
+    canvas.width = CAPTURE_GRID_W
+    canvas.height = CAPTURE_GRID_H
+    return canvas.getContext('2d', { willReadFrequently: true })
+  }
+  return null
+}
+
+function startPulseTimer (intervalMs: number, onPulse: () => void): () => void {
+  const WorkerCtor = (globalThis as { Worker?: typeof Worker }).Worker
+  const BlobCtor = (globalThis as { Blob?: typeof Blob }).Blob
+  const urlApi = (globalThis as { URL?: typeof URL }).URL
+  if (
+    typeof WorkerCtor === 'function' &&
+    typeof BlobCtor === 'function' &&
+    urlApi !== undefined &&
+    typeof urlApi.createObjectURL === 'function'
+  ) {
+    let blobUrl: string | null = null
+    let worker: Worker | null = null
+    try {
+      const code = `const id = setInterval(() => postMessage(0), ${intervalMs}); onmessage = () => { clearInterval(id); close(); };`
+      blobUrl = urlApi.createObjectURL(new BlobCtor([code], { type: 'text/javascript' }))
+      worker = new WorkerCtor(blobUrl)
+      worker.onmessage = () => { onPulse() }
+      return () => {
+        if (worker !== null) {
+          try { worker.postMessage(0) } catch { /* ignore */ }
+          try { worker.terminate() } catch { /* ignore */ }
+          worker = null
+        }
+        if (blobUrl !== null) {
+          try { urlApi.revokeObjectURL(blobUrl) } catch { /* ignore */ }
+          blobUrl = null
+        }
+      }
+    } catch {
+      if (worker !== null) {
+        try { worker.terminate() } catch { /* ignore */ }
+      }
+      if (blobUrl !== null) {
+        try { urlApi.revokeObjectURL(blobUrl) } catch { /* ignore */ }
+      }
+    }
+  }
+  const timer = setInterval(onPulse, Math.min(intervalMs, FALLBACK_TICK_MS))
+  return () => { clearInterval(timer) }
+}
+
 function describeDisplayError (error: unknown): { cancelled: boolean; message: string } {
   const name = error instanceof Error ? error.name : ''
   const message = error instanceof Error ? error.message : String(error)
@@ -381,9 +462,10 @@ function describeDisplayError (error: unknown): { cancelled: boolean; message: s
 
 /**
  * Browser-side screen capture controller using `navigator.mediaDevices.getDisplayMedia`.
- * Pumps video frames through a hidden `<video>` + `128x72` `<canvas>` into
- * `createBrowserCapturePipeline`, driving Web Serial at up to 120 Hz while
- * throttling UI preview/FPS callbacks to ~15 Hz.
+ * Prefers `MediaStreamTrackProcessor` + `createImageBitmap` + an inline Web Worker
+ * heartbeat so capture and Web Serial output keep running at full rate even when
+ * the browser tab is backgrounded (`document.hidden === true`), while falling back
+ * cleanly to `<video>` + visibility-aware polling when MSTP is unavailable.
  */
 export function createBrowserCapture (options: BrowserCaptureOptions): BrowserCapture {
   const clock = (): number => performance.now()
@@ -398,22 +480,36 @@ export function createBrowserCapture (options: BrowserCaptureOptions): BrowserCa
   let generation = 0
   let stream: MediaStream | null = null
   let video: VideoWithRvfc | null = null
-  let ctx: CanvasRenderingContext2D | null = null
+  let ctx: CanvasContext2DLike | null = null
+  let reader: ReadableStreamDefaultReader<CaptureVideoFrame> | null = null
+  let processing: Promise<void> | null = null
   let rvfcId: number | null = null
   let pumpTimer: ReturnType<typeof setInterval> | null = null
-  let tickTimer: ReturnType<typeof setInterval> | null = null
+  let stopTickPulse: (() => void) | null = null
+  let removeVisibilityListener: (() => void) | null = null
   let lastUiEmitAt = -Infinity
   let forceUiEmit = true
 
   const clearResources = (): void => {
+    if (removeVisibilityListener !== null) {
+      removeVisibilityListener()
+      removeVisibilityListener = null
+    }
+    if (stopTickPulse !== null) {
+      stopTickPulse()
+      stopTickPulse = null
+    }
     if (pumpTimer !== null) {
       clearInterval(pumpTimer)
       pumpTimer = null
     }
-    if (tickTimer !== null) {
-      clearInterval(tickTimer)
-      tickTimer = null
+    if (reader !== null) {
+      const r = reader
+      reader = null
+      try { void r.cancel().catch(() => { /* ignore */ }) } catch { /* ignore */ }
+      try { r.releaseLock() } catch { /* ignore */ }
     }
+    processing = null
     if (video !== null && rvfcId !== null && typeof video.cancelVideoFrameCallback === 'function') {
       try { video.cancelVideoFrameCallback(rvfcId) } catch { /* ignore */ }
     }
@@ -438,6 +534,7 @@ export function createBrowserCapture (options: BrowserCaptureOptions): BrowserCa
     if (emitted === null) return
     outputs.mark(now)
     options.onWireFrame?.(emitted.wireFrame)
+    if (isDocumentHidden()) return
     if (forceUiEmit || now - lastUiEmitAt >= PREVIEW_INTERVAL_MS) {
       lastUiEmitAt = now
       forceUiEmit = false
@@ -447,6 +544,80 @@ export function createBrowserCapture (options: BrowserCaptureOptions): BrowserCa
         fps,
         wireFrame: emitted.wireFrame
       })
+    }
+  }
+
+  const processCapturedVideoFrame = async (frame: CaptureVideoFrame, arrivedAt: number, gen: number): Promise<void> => {
+    let bitmap: ImageBitmap | null = null
+    try {
+      const createBitmap = (globalThis as { createImageBitmap?: typeof createImageBitmap }).createImageBitmap
+      if (typeof createBitmap !== 'function') {
+        throw new Error('createImageBitmap unavailable')
+      }
+      bitmap = await createBitmap(frame as unknown as ImageBitmapSource, {
+        resizeWidth: CAPTURE_GRID_W,
+        resizeHeight: CAPTURE_GRID_H,
+        resizeQuality: 'high'
+      })
+      try { frame.close() } catch { /* ignore */ }
+      if (gen !== generation || !running || ctx === null) return
+      ctx.drawImage(bitmap as unknown as CanvasImageSource, 0, 0, CAPTURE_GRID_W, CAPTURE_GRID_H)
+      try { bitmap.close() } catch { /* ignore */ }
+      bitmap = null
+      const image = ctx.getImageData(0, 0, CAPTURE_GRID_W, CAPTURE_GRID_H)
+      pipeline.processRgba(image.data, arrivedAt)
+      emitTick(clock())
+    } finally {
+      if (bitmap !== null) {
+        try { bitmap.close() } catch { /* ignore */ }
+      }
+      try { frame.close() } catch { /* ignore */ }
+    }
+  }
+
+  const pumpTrackProcessor = async (
+    ProcessorCtor: TrackProcessorCtor,
+    track: MediaStreamTrack,
+    gen: number
+  ): Promise<void> => {
+    let r: ReadableStreamDefaultReader<CaptureVideoFrame> | null = null
+    try {
+      const processor = new ProcessorCtor({ track, maxBufferSize: 1 })
+      r = processor.readable.getReader()
+      reader = r
+      for (;;) {
+        const { value: frame, done } = await r.read()
+        if (done || frame === undefined) break
+        if (gen !== generation || !running) {
+          try { frame.close() } catch { /* ignore */ }
+          break
+        }
+        if (processing !== null) {
+          try { frame.close() } catch { /* ignore */ }
+          continue
+        }
+        const arrivedAt = clock()
+        processing = processCapturedVideoFrame(frame, arrivedAt, gen)
+          .catch((error: unknown) => {
+            if (gen === generation && running) {
+              const msg = error instanceof Error ? error.message : String(error)
+              stopInternal(true)
+              options.onError?.(msg)
+            }
+          })
+          .finally(() => { processing = null })
+      }
+    } catch (error) {
+      if (gen === generation && running) {
+        const msg = error instanceof Error ? error.message : String(error)
+        stopInternal(true)
+        options.onError?.(msg)
+      }
+    } finally {
+      if (r !== null) {
+        if (reader === r) reader = null
+        try { r.releaseLock() } catch { /* ignore */ }
+      }
     }
   }
 
@@ -514,23 +685,13 @@ export function createBrowserCapture (options: BrowserCaptureOptions): BrowserCa
         return { ok: false, error: 'Seçilen kaynakta video akışı bulunamadı.' }
       }
 
-      const canvas = document.createElement('canvas')
-      canvas.width = CAPTURE_GRID_W
-      canvas.height = CAPTURE_GRID_H
-      const context = canvas.getContext('2d', { willReadFrequently: true })
+      const context = createSurfaceContext()
       if (context === null) {
         for (const t of acquired.getTracks()) t.stop()
         return { ok: false, error: '2D canvas bağlamı oluşturulamadı.' }
       }
 
-      const videoEl = document.createElement('video') as VideoWithRvfc
-      videoEl.muted = true
-      videoEl.playsInline = true
-      videoEl.autoplay = true
-      videoEl.srcObject = acquired
-
       stream = acquired
-      video = videoEl
       ctx = context
       outputs.reset()
       lastUiEmitAt = -Infinity
@@ -543,6 +704,38 @@ export function createBrowserCapture (options: BrowserCaptureOptions): BrowserCa
         options.onEnded?.()
       }, { once: true })
 
+      const ProcessorCtor = getTrackProcessorCtor()
+      const canUseTrackProcessor =
+        ProcessorCtor !== null &&
+        typeof (globalThis as { createImageBitmap?: unknown }).createImageBitmap === 'function'
+
+      if (canUseTrackProcessor) {
+        stopTickPulse = startPulseTimer(WORKER_TICK_MS, () => {
+          if (gen !== generation || !running) return
+          emitTick(clock())
+        })
+        const doc = (globalThis as { document?: Document }).document
+        if (doc !== undefined && typeof doc.addEventListener === 'function') {
+          const onVis = () => {
+            if (gen === generation && running && !isDocumentHidden()) {
+              forceUiEmit = true
+              emitTick(clock())
+            }
+          }
+          doc.addEventListener('visibilitychange', onVis)
+          removeVisibilityListener = () => { doc.removeEventListener('visibilitychange', onVis) }
+        }
+        void pumpTrackProcessor(ProcessorCtor, track, gen)
+        return { ok: true }
+      }
+
+      const videoEl = document.createElement('video') as VideoWithRvfc
+      videoEl.muted = true
+      videoEl.playsInline = true
+      videoEl.autoplay = true
+      videoEl.srcObject = acquired
+      video = videoEl
+
       try {
         await videoEl.play()
       } catch {
@@ -554,15 +747,29 @@ export function createBrowserCapture (options: BrowserCaptureOptions): BrowserCa
         return { ok: false, cancelled: true }
       }
 
-      if (typeof videoEl.requestVideoFrameCallback === 'function') {
+      const stopRvfc = () => {
+        if (rvfcId !== null && typeof videoEl.cancelVideoFrameCallback === 'function') {
+          try { videoEl.cancelVideoFrameCallback(rvfcId) } catch { /* ignore */ }
+        }
+        rvfcId = null
+      }
+
+      const startRvfc = () => {
+        if (gen !== generation || !running || typeof videoEl.requestVideoFrameCallback !== 'function') return
+        if (rvfcId !== null) return
         const onFrameCb = () => {
-          if (gen !== generation || !running) return
+          rvfcId = null
+          if (gen !== generation || !running || isDocumentHidden()) return
           captureVideoFrame(clock())
-          if (gen === generation && running && videoEl.requestVideoFrameCallback !== undefined) {
+          if (gen === generation && running && !isDocumentHidden() && videoEl.requestVideoFrameCallback !== undefined) {
             rvfcId = videoEl.requestVideoFrameCallback(onFrameCb)
           }
         }
         rvfcId = videoEl.requestVideoFrameCallback(onFrameCb)
+      }
+
+      if (typeof videoEl.requestVideoFrameCallback === 'function' && !isDocumentHidden()) {
+        startRvfc()
       } else {
         pumpTimer = setInterval(() => {
           if (gen !== generation || !running) return
@@ -570,11 +777,43 @@ export function createBrowserCapture (options: BrowserCaptureOptions): BrowserCa
         }, FALLBACK_CAPTURE_MS)
       }
 
+      const doc = (globalThis as { document?: Document }).document
+      if (doc !== undefined && typeof doc.addEventListener === 'function') {
+        const onVis = () => {
+          if (gen !== generation || !running) return
+          if (isDocumentHidden()) {
+            stopRvfc()
+            if (pumpTimer === null) {
+              pumpTimer = setInterval(() => {
+                if (gen !== generation || !running) return
+                captureVideoFrame(clock())
+              }, FALLBACK_CAPTURE_MS)
+            }
+          } else {
+            forceUiEmit = true
+            if (typeof videoEl.requestVideoFrameCallback === 'function') {
+              if (pumpTimer !== null) {
+                clearInterval(pumpTimer)
+                pumpTimer = null
+              }
+              startRvfc()
+            }
+            emitTick(clock())
+          }
+        }
+        doc.addEventListener('visibilitychange', onVis)
+        removeVisibilityListener = () => { doc.removeEventListener('visibilitychange', onVis) }
+      }
+
       // Keep smoother transitions advancing even when screen content is static.
-      tickTimer = setInterval(() => {
+      stopTickPulse = startPulseTimer(WORKER_TICK_MS, () => {
         if (gen !== generation || !running) return
-        emitTick(clock())
-      }, TICK_MS)
+        if (isDocumentHidden() && typeof videoEl.requestVideoFrameCallback === 'function') {
+          captureVideoFrame(clock())
+        } else {
+          emitTick(clock())
+        }
+      })
 
       return { ok: true }
     },

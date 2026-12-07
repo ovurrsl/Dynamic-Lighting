@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import {
   CAPTURE_GRID_H,
   CAPTURE_GRID_W,
+  createBrowserCapture,
   createBrowserCapturePipeline,
   encodePreviewHex,
   isDisplayCaptureSupported
@@ -59,13 +60,25 @@ function decodeAfxWire (wire: Uint8Array, maxLeds = 256): { count: number; view:
 
 describe('browser-capture', () => {
   const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+  const originalDocument = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  const originalMstp = Object.getOwnPropertyDescriptor(globalThis, 'MediaStreamTrackProcessor')
+  const originalCreateImageBitmap = Object.getOwnPropertyDescriptor(globalThis, 'createImageBitmap')
+  const originalOffscreenCanvas = Object.getOwnPropertyDescriptor(globalThis, 'OffscreenCanvas')
+
+  const restoreGlobal = (key: string, desc: PropertyDescriptor | undefined) => {
+    if (desc !== undefined) {
+      Object.defineProperty(globalThis, key, desc)
+    } else {
+      Reflect.deleteProperty(globalThis, key)
+    }
+  }
 
   afterEach(() => {
-    if (originalNavigator) {
-      Object.defineProperty(globalThis, 'navigator', originalNavigator)
-    } else {
-      Reflect.deleteProperty(globalThis, 'navigator')
-    }
+    restoreGlobal('navigator', originalNavigator)
+    restoreGlobal('document', originalDocument)
+    restoreGlobal('MediaStreamTrackProcessor', originalMstp)
+    restoreGlobal('createImageBitmap', originalCreateImageBitmap)
+    restoreGlobal('OffscreenCanvas', originalOffscreenCanvas)
   })
 
   it('detects getDisplayMedia support safely across SSR and browsers', () => {
@@ -264,5 +277,134 @@ describe('browser-capture', () => {
     for (let i = 0; i < 9; i++) {
       assert.equal(decodedBlackout.view.getUint16(i * 2, false), 0)
     }
+  })
+
+  it('pumps MediaStreamTrackProcessor frames and emits wire frames even when tab is hidden', async () => {
+    let frameClosed = false
+    let bitmapClosed = false
+    let readerCancelled = false
+    let trackStopped = false
+    let delivered = false
+
+    const wireFrames: Uint8Array[] = []
+    const uiFrames: string[] = []
+
+    Object.defineProperty(globalThis, 'document', {
+      value: {
+        hidden: true,
+        addEventListener: () => {},
+        removeEventListener: () => {}
+      },
+      configurable: true
+    })
+
+    Object.defineProperty(globalThis, 'OffscreenCanvas', {
+      value: class MockOffscreenCanvas {
+        getContext () {
+          return {
+            drawImage: () => {},
+            getImageData: () => ({ data: makeSolidRgba(0, 255, 0) })
+          }
+        }
+      },
+      configurable: true
+    })
+
+    Object.defineProperty(globalThis, 'createImageBitmap', {
+      value: async () => ({
+        close: () => { bitmapClosed = true }
+      }),
+      configurable: true
+    })
+
+    let resolvePendingRead: ((res: { done: true; value: undefined }) => void) | null = null
+    Object.defineProperty(globalThis, 'MediaStreamTrackProcessor', {
+      value: class MockTrackProcessor {
+        readonly readable = {
+          getReader: () => ({
+            read: () => {
+              if (!delivered) {
+                delivered = true
+                return Promise.resolve({
+                  done: false,
+                  value: { close: () => { frameClosed = true } }
+                })
+              }
+              return new Promise<{ done: true; value: undefined }>((resolve) => {
+                resolvePendingRead = resolve
+              })
+            },
+            cancel: async () => {
+              readerCancelled = true
+              resolvePendingRead?.({ done: true, value: undefined })
+            },
+            releaseLock: () => {}
+          })
+        }
+      },
+      configurable: true
+    })
+
+    const mockTrack = {
+      stop: () => { trackStopped = true },
+      addEventListener: () => {}
+    }
+    Object.defineProperty(globalThis, 'navigator', {
+      value: {
+        mediaDevices: {
+          getDisplayMedia: async () => ({
+            getVideoTracks: () => [mockTrack],
+            getTracks: () => [mockTrack]
+          })
+        }
+      },
+      configurable: true
+    })
+
+    const capture = createBrowserCapture({
+      config: {
+        layout: {
+          kind: 'classic',
+          top: 2,
+          right: 0,
+          bottom: 0,
+          left: 0,
+          depthTopBottom: 0.1,
+          depthLeftRight: 0.1,
+          start: 'top-left',
+          clockwise: true
+        },
+        blacklist: [],
+        colorOrder: { order: 'rgb' },
+        smoothing: { mode: 'linear', settlingMs: 0 },
+        border: { enabled: false }
+      },
+      onWireFrame: (wire) => { wireFrames.push(wire) },
+      onFrame: (frame) => { uiFrames.push(frame.previewHex) }
+    })
+
+    const started = await capture.start()
+    assert.equal(started.ok, true)
+
+    await new Promise((resolve) => setTimeout(resolve, 40))
+
+    assert.equal(frameClosed, true)
+    assert.equal(bitmapClosed, true)
+    assert.ok(wireFrames.length >= 1)
+    // UI preview callbacks are skipped while hidden, while USB wire frames still emit.
+    assert.equal(uiFrames.length, 0)
+
+    const { view } = decodeAfxWire(wireFrames[0] as Uint8Array)
+    assert.equal(view.getUint16(0, false), 0)
+    assert.equal(view.getUint16(2, false), 65535)
+    assert.equal(view.getUint16(4, false), 0)
+
+    capture.stop()
+    assert.equal(capture.isRunning(), false)
+    assert.equal(readerCancelled, true)
+    assert.equal(trackStopped, true)
+    // Stop still emits blackout wire frame + blackout UI reset.
+    assert.ok(wireFrames.length >= 2)
+    assert.equal(uiFrames[uiFrames.length - 1], '000000000000')
   })
 })

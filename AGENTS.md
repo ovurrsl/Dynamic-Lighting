@@ -26,6 +26,7 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 
 ## Rules
 - `agents/rules/ambiflux.md`
+- `agents/rules/antigravity-inbox.md`
 - `agents/rules/api.md`
 - `agents/rules/design.md`
 - `agents/rules/engine.md`

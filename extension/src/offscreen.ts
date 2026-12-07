@@ -104,13 +104,15 @@ function buildSmoother (config: EngineConfig, leds: number): Smoother {
   const mode = sc?.mode ?? 'asymmetric'
   const settlingMs = sc?.settlingMs
   const decay = sc?.decay
+  const colorSpace = sc?.colorSpace
   switch (mode) {
     case 'linear':
       return createSmoother({
         mode: 'linear',
         count: leds,
         outputHz: OUTPUT_HZ,
-        ...(settlingMs === undefined ? {} : { settlingMs })
+        ...(settlingMs === undefined ? {} : { settlingMs }),
+        ...(colorSpace === undefined ? {} : { colorSpace })
       }, clock)
     case 'decay':
       return createSmoother({
@@ -118,13 +120,15 @@ function buildSmoother (config: EngineConfig, leds: number): Smoother {
         count: leds,
         outputHz: OUTPUT_HZ,
         ...(settlingMs === undefined ? {} : { settlingMs }),
-        ...(decay === undefined ? {} : { decay })
+        ...(decay === undefined ? {} : { decay }),
+        ...(colorSpace === undefined ? {} : { colorSpace })
       }, clock)
     case 'asymmetric':
       return createSmoother({
         mode: 'asymmetric',
         count: leds,
-        outputHz: OUTPUT_HZ
+        outputHz: OUTPUT_HZ,
+        ...(colorSpace === undefined ? {} : { colorSpace })
       }, clock)
   }
 }
@@ -150,7 +154,12 @@ function build (config: EngineConfig): Stages {
     config,
     leds,
     sampleMode: config.sampleMode ?? 'mean',
-    sampler: createSampler({ layout, width: GRID_W, height: GRID_H }),
+    sampler: createSampler({
+      layout,
+      width: GRID_W,
+      height: GRID_H,
+      ...(config.crop === undefined ? {} : { crop: config.crop })
+    }),
     adjustment: createAdjustment([{ leds: '*', ...(config.adjustment ?? {}) }], leds),
     order: createColorOrder(leds, {
       order: config.colorOrder.order,

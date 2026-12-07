@@ -1,53 +1,59 @@
 # Açık Kaynak Ekosistem ve WebNN NPU Araştırması
 
-Bu belge AmbiFlux’u geliştirmek için incelenen açık kaynak depoları, tarayıcı WebGPU/WebNN standartlarını ve Intel Core Ultra 9 285K NPU çekirdekleriyle GPU’yu yüklemeden yapılabilecek özellikleri özetler. Ölçülmemiş donanım metrikleri her zaman **ölçülmedi** olarak bırakılır.
+Bu belge AmbiFlux masaüstü PC kontrol paneli için incelenen açık kaynak depoları, tarayıcı WebGPU/WebNN standartlarını ve Intel Core Ultra 9 285K NPU çekirdekleriyle GPU’yu yüklemeden çalıştırılan yetenekleri özetler. Ölçülmemiş donanım metrikleri her zaman **ölçülmedi** olarak bırakılır.
 
 ---
 
 ## 1. AmbiFlux İçin Yararlı Açık Kaynak Depolar ve Standartlar
 
-| Alan | Repo / Kaynak | Lisans | AmbiFlux ile Uyumu ve Kullanım Fikri |
+| Alan | Repo / Kaynak | Lisans | AmbiFlux ile Uyumu ve Kullanım Durumu |
 |---|---|---|---|
-| **Motor & Renk Hattı** | `awawa-dev/HyperHDR` | MIT | Infinite Color Engine (ICE) kayan nokta renk hattı, HDR/Dolby Vision ton eşleme fikirleri, gelişmiş siyah bant ve yumuşatma algoritmaları (`lib/engine/` için saf referans; lisans uyumlu). |
-| **Motor & Öncelik** | `hyperion-project/hyperion.ng` | MIT | Çok katmanlı `PriorityMuxer`, efekt motoru ve kenar örnekleme (`docs/hyperion-port-plan.md` ve `P1.9`/`P2.5` ile uyumlu). |
-| **Yüksek Hızlı USB Firmware** | `awawa-dev/HyperSerialESP32` | MIT | ESP32-S3 native USB-CDC ile 2 Mbaud+ seri akış ve Fletcher sağlama toplamı (`P1.8` firmware doğrulama referansı). |
-| **Kablosuz / Tesla Yolu** | `awawa-dev/Hyperk` · `wled/WLED` · `MoonModules/WLED-MM` | MIT | Web Serial bulunmayan ortamlarda (Tesla araç tarayıcısı, mobil) yerel ağ üzerinden **DDP / WebSocket** ile düşük gecikmeli LED sürme (`P1.3`). |
-| **ESP32-S3 Sürücüleri** | `Makuna/NeoPixelBus` · `FastLED/FastLED` | LGPL / MIT | ESP32-S3 RMT/DMA kanallarıyla CPU kilitlemeden kare çıkışı. |
-| **Tarayıcıdan Firmware Yükleme** | `esphome/esp-web-tools` | Apache-2.0 | Kullanıcı Arduino IDE kurmadan tarayıcıdan Web Serial ile doğrudan `AmbiFluxSerialAfx` yükleyebilir. |
-| **Ses Tepkisi** | `LedFx/LedFx` (yalnız konsept) | GPL | `P2.7` Web `AudioContext` FFT bant enerjisi ve ritim algılama fikirleri (GPL kod kopyalanmaz; saf TS yeniden yazılır). |
-| **Sıfır-Kopya GPU Yakalama** | W3C WebGPU `importExternalTexture` + `textureSampleBaseClampToEdge` | Standart | `P1.2`: `VideoFrame` kopyalamadan GPU compute shader içinde kenar ortalaması alıp yalnız 108 LED rengini `mapAsync` ile okuma. |
-| **Tarayıcıda NPU (WebNN)** | `webmachinelearning/webnn-samples` · `intel/AI-PC-Samples` · `onnxruntime-web` (`webnn` EP) · `huggingface/transformers.js` | W3C / Apache-2.0 / MIT | Windows 11 24H2+ / Edge / Chrome üzerinde `navigator.ml.createContext({ deviceType: 'npu' })` ile INT8/FP16 küçük görsel modellerini NPU’da çalıştırma (`P1.10`). |
+| **Motor & Renk Hattı** | `awawa-dev/HyperHDR` | MIT | Infinite Color Engine (ICE) kayan nokta renk hattı, siyah bant ve yumuşatma algoritmaları (`lib/engine/` için saf referans; lisans uyumlu). |
+| **Motor & Öncelik** | `hyperion-project/hyperion.ng` | MIT | Çok katmanlı `PriorityMuxer`, efekt motoru (`lib/engine/effects.ts`) ve kenar örnekleme (`docs/hyperion-port-plan.md`, `P1.9`, `P2.5`). |
+| **Yüksek Hızlı USB Firmware** | `awawa-dev/HyperSerialESP32` | MIT | ESP32-S3 native USB-CDC ile 921600+ baud seri akış ve Fletcher256-wrap sağlama toplamı (`AmbiFluxSerialAfx/AmbiFluxSerialAfx.ino`, `docs/afx-protocol.md`). |
+| **ESP32-S3 Sürücüleri** | `Makuna/NeoPixelBus` · `FastLED/FastLED` | LGPL / MIT | ESP32-S3 RMT/DMA kanallarıyla CPU kilitlemeden kare çıkışı referansı. |
+| **Tarayıcıdan Firmware Yükleme** | `espressif/esptool-js` · `esphome/esp-web-tools` | Apache-2.0 | `esptool-js` (`0.7.1`, dinamik `import()`) ile kullanıcı Arduino IDE kurmadan doğrudan Web Serial üzerinden yerel `.bin` (veya varsa aynı kökenden `/firmware/manifest.json`) yükleyebilir (`lib/firmware-flasher.ts`, `components/DeviceCard.tsx`). |
+| **Sıfır-Kopya GPU Yakalama** | `webgpu/webgpu-samples` · W3C WebGPU (`importExternalTexture` + `textureSampleBaseClampToEdge`) | BSD-3-Clause / Standart | `P1.2` (isteğe bağlı / opt-in): `VideoFrame` kopyalamadan WebGPU compute shader içinde kenar ortalaması alıp yalnız LED renklerini `mapAsync` ile okuma; `device.lost` durumunda WebGL2 → Canvas 2D yedeği (`lib/capture-gpu.ts`). |
+| **Algısal Renk Uzayı (OKLab / OKLCH)** | `Evercoder/culori` · Björn Ottosson OKLab/OKLCH | MIT | `lib/engine/adjust.ts` ve `lib/engine/smooth.ts`: isteğe bağlı (`colorSpace: 'oklab'`) algısal yumuşatma, ΔL tabanlı asimetrik saldırı/sönüm ve renksiz geçiş koruması. |
+| **Ses Tepkisi** | `LedFx/LedFx` (yalnız konsept) | GPL | `P2.7` (isteğe bağlı / opt-in): Web `AudioContext` FFT bant enerjisi (`lib/engine/audio.ts`, `lib/audio-capture.ts`; GPL kod kopyalanmaz, saf TS yeniden yazılır). |
+| **Tarayıcıda NPU (WebNN)** | `webmachinelearning/webnn-samples` · `intel/AI-PC-Samples` · `onnxruntime-web` (`webnn` EP) · `huggingface/transformers.js` | W3C / Apache-2.0 / MIT | Windows 11 24H2+ masaüstü Chrome/Edge üzerinde `navigator.ml.createContext({ deviceType: 'npu' })` ile INT8/FP16 küçük görsel modelleri NPU’da çalıştırma (`P1.10`, `P2.4+`). |
 
-> **Mimari kural:** Depo yerel yardımcı (tray/Electron) veya HDMI kart kodu eklemez (`docs/roadmap.md` Değişmez Kararlar 1–4); fikirler tarayıcı + ESP32-S3 + saf `lib/engine/` sınırında uyarlanır.
+> **Mimari kural:** Depo masaüstü PC tarayıcısı (Chrome, Edge, Firefox) + ESP32-S3 + saf `lib/engine/` sınırında kalır; yerel yardımcı (tray/Electron), Tesla araç tarayıcısı özel akışları veya HDMI kart sürücü kodu eklenmez (`docs/roadmap.md` Değişmez Kararlar 1–4 ve 10).
 
 ---
 
-## 2. Intel Core Ultra 9 285K NPU Kullanımı (GPU Yükü ~0 Hedefi)
+## 2. Intel Core Ultra 9 285K NPU Kullanımı ve P2.4+ Sahne Yetenekleri
 
-AmbiFlux kontrol paneli oyun veya video sırasında RTX 5070 gibi ayrık GPU’yu yormamak için sınıflandırmada varsayılan olarak **`webnn-npu` → `wasm` / sezgisel** sırasını izler (`lib/content-policy.ts`, `lib/content-onnx.ts`). WebGPU çıkarımı varsayılan olarak kapalıdır ve yalnız paneldeki **“WebGPU çıkarımına izin ver”** anahtarı açıldığında devreye girer.
+AmbiFlux kontrol paneli masaüstü oyun veya video sırasında RTX 5070 gibi ayrık GPU’yu yormamak için sınıflandırmada varsayılan olarak **`webnn-npu` → `wasm` → `sezgisel`** sırasını izler (`lib/content-policy.ts`, `lib/content-onnx.ts`, `lib/content-class-worker.ts`). WebGPU çıkarımı varsayılan kapalıdır ve yalnız paneldeki **“WebGPU çıkarımına izin ver”** anahtarı açıldığında devreye girer.
 
-### Kurulum Koşulları (Windows 11 + Chromium)
+### Kurulum Koşulları (Windows 11 Masaüstü + Chromium)
 1. Windows 11 (24H2+) ve güncel Intel NPU (AI Boost) sürücüsü.
-2. Chrome veya Edge (`chrome://flags/#web-machine-learning-neural-network` etkin veya varsayılan açık Chromium sürümü).
-3. İsteğe bağlı `/models/content.onnx` dosyası (`1×3×18×32` NCHW float32); dosya yoksa tarayıcı ağ isteği dışında kalır ve sezgisel sınıflandırıcı 0 GPU yüküyle çalışmaya devam eder.
+2. Masaüstü Chrome veya Edge (WebNN desteği etkin sürüm).
+3. İsteğe bağlı aynı köken `/models/content.onnx` dosyası (`float32[1, 3, 18, 32]` NCHW `[0..1]` girdi; 3 sınıf logit’i `[game, film, browser-desktop]` ve isteğe bağlı 6-çıktılı ya da ikincil `'signals'` `[1, 3]` `[subtitleHudScore, trueLetterboxScore, flashScore]` tensörü). Dosya yoksa dış ağ isteği yapılmaz; `sezgisel` analizci 0 GPU yüküyle çalışır.
 
-### NPU Üzerinde Çalıştırılabilecek 6 Yetenek
+### Canlı NPU / Çıkarım Tanı Satırı (`components/LayoutCard.tsx`)
+Paneldeki **`data-testid="npu-diagnostic-readout"`** alanı, kullanıcının Chrome/Edge üzerinde aktif arka ucu doğrudan doğrulayabilmesi için canlı olarak şunları gösterir:
+- Etkin çıkarım arka ucu: `webnn-npu` | `wasm` | `webgpu` | `sezgisel`
+- Son çıkarım gecikmesi: `ms` cinsinden (`latencyMs`)
+- WebNN NPU yoklama durumu: `WebNN NPU: hazır` / `yok` / `beklemede` (worker `init` sırasında dürüstçe `probeWebNnNpu()` ile ölçülür)
 
-1. **İçerik Türüne Göre Otomatik Motor Politikası (Kodlandı — `lib/content-policy.ts`):**
-   - `game`: 120 Hz hedef hız, hızlı tepkili `asymmetric` yumuşatma, canlı doygunluk (`1.15×`), siyah kenar algılama kapalı.
-   - `film`: 60 Hz, sinematik `decay` (`180 ms`), siyah kenar (letterbox) koruması açık, sıcak/renkli arka ışık (`backlightColored: true`).
+### Uygulanan NPU / Sahne Uyarlama Yetenekleri (`P1.10` & `P2.4+`)
+
+1. **İçerik Türüne Göre Otomatik Motor Politikası (`lib/content-policy.ts`):**
+   - `game`: 120 Hz hedef hız, hızlı tepkili `asymmetric` yumuşatma (`80 ms`), canlı doygunluk (`1.15×`), siyah kenar algılama kapalı.
+   - `film`: 60 Hz, sinematik `decay` (`180 ms`), siyah kenar (letterbox) algılama açık, renkli arka ışık (`backlightColored: true`).
    - `browser-desktop`: 30 Hz, yumuşak `linear` (`240 ms`), göz konforu için sakin doygunluk (`0.90×`).
    - Elle seçim (`Oyun / Film / Masaüstü`) otomatik kararı her zaman ezer.
-2. **Altyazı / Sabit Oyun HUD Maskelemesi (Öneri — P2+):**
-   - 1 Hz NPU çıkarımıyla alt ortadaki beyaz altyazı veya sabit HUD bölgelerini kenar örnekleme ağırlığından düşürme.
-3. **Akıllı Letterbox / Karanlık Sahne Ayrımı (Öneri — P2+):**
-   - Gerçek sinemaskop siyah şeridi karanlık korku/uzay sahnelerinden ayırarak yanlış kenar kırpmasını önleme.
-4. **Flaş / Strobe ve Parlama Yumuşatma (Öneri — P2+):**
-   - Ani tam ekran beyaz parlamaları algılayıp geçici parlaklık tavanını yumuşatma.
-5. **Karanlık Sahne Atmosfer Rengi (Öneri — P2+):**
-   - Çok karanlık karelerde şeridi tamamen söndürmek yerine sahnenin baskın tonunu düşük arka ışıkta tutma.
-6. **Ses + Sahne Birleşik Mod (`P2.7` ile):**
-   - `AudioContext` ses enerjisi ile NPU sahne sınıfını birleştirip müzik/oyun/film geçişi yapma.
+2. **Altyazı / Sabit Oyun HUD Maskelemesi (`applySubtitleHudMask`, `lib/engine/scene.ts`):**
+   - Alt orta bölgedeki (`x ∈ [0.25, 0.75]`, `yMin >= 0.75`) izole parlak beyaz altyazı/HUD sıçramalarını komşu alt kenar LED tonuna yumuşatarak beyaz parlamayı önler.
+3. **Akıllı Letterbox / Karanlık Sahne Ayrımı (`shouldAllowLetterboxBorder`, `lib/engine/scene.ts`):**
+   - Gerçek sinemaskop siyah şeridi karanlık korku/uzay sahnelerinden ayırır (`trueLetterboxScore < 0.5` iken `BorderDetector` devre dışı bırakılarak yanlış kenar kırpması engellenir).
+4. **Kare İçi Flaş / Strobe Göz Koruması (`createFlashGuard`, `lib/engine/scene.ts`):**
+   - `processRgba` içinde her karede `LinearGrid` ortalama parlaklık sıçramalarını (`> 0.45`) veya hızlı karanlık↔aydınlık geçişlerini (`>= 3/s`) yakalar, kazancı yumuşakça kısar (`minGain = 0.40`) ve `~1500 ms` içinde kademeli olarak geri açar.
+5. **Sinyal Kesilmesinde Atmosfer Rengi / Kapatma (`P1.9`, `lib/browser-capture.ts`):**
+   - `PriorityMuxer` yakalama zaman aşımında loş arka plan rengine (`PRIORITY_SLOTS.BACKGROUND`) veya siyah kapatmaya (`OFF`) yumuşakça geçer.
+6. **Ses + Efekt Birleşik Mod (`P2.5` & `P2.7`, `lib/engine/effects.ts`, `lib/audio-capture.ts`):**
+   - Yerleşik ortam efektleri (`Nefes`, `Sıcak beyaz`, `Gökkuşağı`, `Şömine`) ve isteğe bağlı `AudioContext` FFT ses tepkisi (`PRIORITY_SLOTS.EFFECT` / `AUDIO`).
 
 ---
 
@@ -55,6 +61,8 @@ AmbiFlux kontrol paneli oyun veya video sırasında RTX 5070 gibi ayrık GPU’y
 
 | Ortam / Metrik | Hedef | Mevcut Durum |
 |---|---|---|
-| Core Ultra 9 285K WebNN `deviceType: 'npu'` aktifliği | `npuAvailable === true`, `backend === 'webnn-npu'` | **ölçülmedi** |
+| Core Ultra 9 285K WebNN `deviceType: 'npu'` aktifliği | `npuAvailable === true`, `backend === 'webnn-npu'` | **ölçülmedi** (panel canlı tanı satırı hazır; `/models/content.onnx` eklendiğinde ölçülecek) |
 | RTX 5070 GPU yük artışı (NPU / sezgisel açıkken) | ~0% ek GPU yükü | **ölçülmedi** |
 | 60 Hz kaynakta gerçek LED p95 uçtan uca gecikme (`P1.1`) | `< 50 ms` | **ölçülmedi** (tarayıcı içi pipeline `p50`/`p95` telemetrisi eklendi) |
+| WebGPU `importExternalTexture` vs Canvas 2D CPU süresi (`P1.2`) | GPU yolunda anlamlı CPU düşüşü | **ölçülmedi** |
+| Gerçek ESP32-S3 Web Serial flasher & 921600 baud uzun akış (`P1.8`) | 0 bayt kaybı, başarılı flash | **ölçülmedi** (donanım bağlı değil) |

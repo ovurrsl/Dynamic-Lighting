@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
+import { manifest } from '#data/updates'
 import { APP_VERSION } from '#data/version'
 
 /**
@@ -17,4 +18,10 @@ test('the reported version matches package.json', () => {
     pkg.version,
     'data/version.ts and package.json disagree - update data/version.ts'
   )
+})
+
+test('data/updates.ts stable channel matches APP_VERSION and beta stays absent', () => {
+  assert.equal(manifest.stable?.engine.version, APP_VERSION)
+  assert.equal(manifest.stable?.firmware.version, APP_VERSION)
+  assert.equal(manifest.beta, undefined)
 })

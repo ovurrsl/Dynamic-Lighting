@@ -39,6 +39,10 @@ Thumbs.db
 # Extension build output; load extension/dist unpacked
 extension/dist/
 
+# Playwright E2E artifacts
+playwright-report/
+test-results/
+
 # Scratch tests written while probing a module by hand; never part of the suite that ships.
 test/_probe*
 # heroui-agents-md

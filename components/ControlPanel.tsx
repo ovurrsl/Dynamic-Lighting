@@ -22,7 +22,12 @@ import {
 
 import { DeferredSection } from '#components/DeferredSection'
 import type { DeviceStatusSnapshot } from '#components/DeviceCard'
-import type { MonitorPreviewProps, ScreenPreviewMode } from '#components/LayoutCard'
+import type {
+  AmbientEffectOption,
+  MonitorPreviewProps,
+  ScreenPreviewMode,
+  SignalLossMode
+} from '#components/LayoutCard'
 import { PanelHero } from '#components/PanelHero'
 import {
   capabilityNotice,
@@ -32,7 +37,7 @@ import {
 } from '#lib/capabilities'
 import { canStartCaptureOwner } from '#lib/capture-ownership'
 import { srgbToLinear, toHex, toLinear16, toRgb8 } from '#lib/colour'
-import type { ContentKind } from '#lib/content-class'
+import type { ContentKind, SceneSignals } from '#lib/content-class'
 import {
   CONTENT_POLICY_PRESETS,
   applyContentPolicy,
@@ -41,6 +46,7 @@ import {
   type InferenceBackend
 } from '#lib/content-policy'
 import {
+  PRESET_SCHEMA_VERSION,
   deleteLocalPreset,
   readLocalPresets,
   upsertLocalPreset,
@@ -48,10 +54,12 @@ import {
 } from '#lib/local-presets'
 import {
   DEFAULT_ENGINE_CONFIG,
-  parseEngineConfig,
+  configLedCount,
   type EngineConfig
 } from '#lib/engine/config'
-import type { BrowserCapture, CaptureTelemetry } from '#lib/browser-capture'
+import type { EffectParams } from '#lib/engine/effects'
+import type { AudioCaptureController } from '#lib/audio-capture'
+import type { AmbientOutputRunner, BrowserCapture, CaptureTelemetry } from '#lib/browser-capture'
 import type { ColorControlMode, SolidColorCommand } from '#lib/extension/messages'
 import { sendColorCommand, startExtensionCapture, stopEngine } from '#lib/extension-client'
 import { clamp01 } from '#lib/light'
@@ -146,13 +154,33 @@ export function ControlPanel () {
   const [allowWebGpuInfer, setAllowWebGpuInfer] = useState(false)
   const [contentKind, setContentKind] = useState<ContentKind | null>(null)
   const [inferenceBackend, setInferenceBackend] = useState<InferenceBackend>('heuristic')
+  const [inferenceLatencyMs, setInferenceLatencyMs] = useState<number | null>(null)
   const [npuAvailable, setNpuAvailable] = useState<boolean | null>(null)
+  const [ambientEffect, setAmbientEffect] = useState<AmbientEffectOption>('off')
+  const [effectSpeed, setEffectSpeed] = useState(1)
+  const [effectTemperature, setEffectTemperature] = useState(2700)
+  const [audioReactiveEnabled, setAudioReactiveEnabled] = useState(false)
+  const [audioCaptureSupported, setAudioCaptureSupported] = useState(false)
+  const [ambientPreviewHex, setAmbientPreviewHex] = useState<string | null>(null)
+  const [ambientFps, setAmbientFps] = useState(0)
+  const [signalLossMode, setSignalLossMode] = useState<SignalLossMode>('off')
+  const [signalTimeoutMs, setSignalTimeoutMs] = useState(5000)
+  const [gpuCaptureEnabled, setGpuCaptureEnabled] = useState(false)
+  const [subtitleMaskEnabled, setSubtitleMaskEnabled] = useState(false)
+  const [smartLetterboxEnabled, setSmartLetterboxEnabled] = useState(false)
+  const [flashGuardEnabled, setFlashGuardEnabled] = useState(false)
   const classWorkerRef = useRef<Worker | null>(null)
 
   const mountedRef = useRef(true)
   const colorSeqRef = useRef(0)
   const brightnessThrottleRef = useRef(0)
   const browserCaptureRef = useRef<BrowserCapture | null>(null)
+  const ambientRunnerRef = useRef<AmbientOutputRunner | null>(null)
+  const standaloneActiveRef = useRef(false)
+  const appliedStandaloneAudioRef = useRef<boolean | null>(null)
+  const captureAudioRef = useRef<AudioCaptureController | null>(null)
+  const captureAudioStartingRef = useRef(false)
+  const firmwareFlashingRef = useRef(false)
   const browserCaptureRunningRef = useRef(false)
   browserCaptureRunningRef.current = browserCaptureRunning
   const extensionActiveRef = useRef(false)
@@ -165,6 +193,11 @@ export function ControlPanel () {
     const detected = detectCapabilities()
     setCapabilities(detected)
     setDisplayCaptureSupported(detected.displayMedia)
+    const hasAudioMedia = typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getUserMedia === 'function'
+    const hasAudioCtx =
+      typeof AudioContext === 'function' ||
+      typeof (window as unknown as { webkitAudioContext?: unknown }).webkitAudioContext === 'function'
+    setAudioCaptureSupported(hasAudioMedia && hasAudioCtx)
     if (detected.webGpuApi) {
       void probeWebGpuSupport().then((gpuReady) => {
         if (!mountedRef.current) return
@@ -178,6 +211,10 @@ export function ControlPanel () {
     return () => {
       mountedRef.current = false
       unsubscribe()
+      void captureAudioRef.current?.stop()
+      captureAudioRef.current = null
+      ambientRunnerRef.current?.stop()
+      ambientRunnerRef.current = null
       browserCaptureRef.current?.stop()
       browserCaptureRef.current = null
       void directSerialLink.disconnect()
@@ -194,6 +231,18 @@ export function ControlPanel () {
   const [externalLayoutSync, setExternalLayoutSync] = useState<{ config: EngineConfig; version: number } | null>(null)
   const syncVersionRef = useRef(0)
 
+  const backgroundLinear = useMemo<[number, number, number] | null>(() => {
+    if (signalLossMode !== 'dim' || !isEnabled) return null
+    return toLinearTuple(color, Math.max(8, Math.round(brightness * 0.18)))
+  }, [brightness, color, isEnabled, signalLossMode])
+
+  const effectParams = useMemo<EffectParams>(() => ({
+    color: toLinearTuple(color, 100),
+    speed: effectSpeed,
+    intensity: 1,
+    temperature: effectTemperature
+  }), [color, effectSpeed, effectTemperature])
+
   const ensureBrowserCapture = useCallback(async (): Promise<BrowserCapture> => {
     if (browserCaptureRef.current !== null) return browserCaptureRef.current
     const { createBrowserCapture } = await import('#lib/browser-capture')
@@ -202,9 +251,21 @@ export function ControlPanel () {
       config: DEFAULT_ENGINE_CONFIG as EngineConfig,
       brightness: 70,
       enabled: true,
-      onWireFrame: (wireFrame) => {
-        if (directSerialLink.snapshot().connected) {
-          directSerialLink.sendFrame(wireFrame)
+      backgroundLinear,
+      signalTimeoutMs,
+      gpuCaptureEnabled,
+      sceneOptions: {
+        subtitleMaskEnabled,
+        smartLetterboxEnabled,
+        flashGuardEnabled
+      },
+      onWireFrame: (wireFrame, meta) => {
+        if (!firmwareFlashingRef.current && directSerialLink.snapshot().connected) {
+          if (meta?.urgent === true) {
+            void directSerialLink.sendUrgentFrame(wireFrame)
+          } else {
+            directSerialLink.sendFrame(wireFrame)
+          }
         }
       },
       onStream: (nextStream) => {
@@ -257,7 +318,15 @@ export function ControlPanel () {
     })
     browserCaptureRef.current = capture
     return capture
-  }, [directSerialLink])
+  }, [
+    backgroundLinear,
+    directSerialLink,
+    flashGuardEnabled,
+    gpuCaptureEnabled,
+    signalTimeoutMs,
+    smartLetterboxEnabled,
+    subtitleMaskEnabled
+  ])
 
   const activeContentKind = useMemo(
     () => resolveEffectiveContentKind(adaptiveMode, contentKind),
@@ -276,7 +345,30 @@ export function ControlPanel () {
   useEffect(() => {
     browserCaptureRef.current?.setConfig(effectiveConfig)
     browserCaptureRef.current?.setTargetOutputHz(targetOutputHz)
+    ambientRunnerRef.current?.setConfig(effectiveConfig)
+    ambientRunnerRef.current?.setTargetOutputHz(targetOutputHz)
+    captureAudioRef.current?.setLedCount(configLedCount(effectiveConfig))
   }, [effectiveConfig, targetOutputHz])
+
+  useEffect(() => {
+    browserCaptureRef.current?.setBackgroundLinear(backgroundLinear)
+  }, [backgroundLinear])
+
+  useEffect(() => {
+    browserCaptureRef.current?.setSignalTimeoutMs(signalTimeoutMs)
+  }, [signalTimeoutMs])
+
+  useEffect(() => {
+    browserCaptureRef.current?.setGpuCaptureEnabled(gpuCaptureEnabled)
+  }, [gpuCaptureEnabled])
+
+  useEffect(() => {
+    browserCaptureRef.current?.setSceneOptions({
+      subtitleMaskEnabled,
+      smartLetterboxEnabled,
+      flashGuardEnabled
+    })
+  }, [flashGuardEnabled, smartLetterboxEnabled, subtitleMaskEnabled])
 
   useEffect(() => {
     try {
@@ -297,6 +389,18 @@ export function ControlPanel () {
         setAdaptiveMode('auto')
       }
       setAllowWebGpuInfer(localStorage.getItem('ambiflux.allowWebGpuInfer') === '1')
+      const savedSignalLoss = localStorage.getItem('ambiflux.signalLossMode')
+      if (savedSignalLoss === 'off' || savedSignalLoss === 'dim') {
+        setSignalLossMode(savedSignalLoss)
+      }
+      const savedTimeout = Number(localStorage.getItem('ambiflux.signalTimeoutMs'))
+      if (Number.isFinite(savedTimeout) && savedTimeout >= 500 && savedTimeout <= 30000) {
+        setSignalTimeoutMs(savedTimeout)
+      }
+      setGpuCaptureEnabled(localStorage.getItem('ambiflux.gpuCaptureEnabled') === '1')
+      setSubtitleMaskEnabled(localStorage.getItem('ambiflux.subtitleMask') === '1')
+      setSmartLetterboxEnabled(localStorage.getItem('ambiflux.smartLetterbox') === '1')
+      setFlashGuardEnabled(localStorage.getItem('ambiflux.flashGuard') === '1')
     } catch {
       setAdaptiveMode('off')
     }
@@ -308,6 +412,7 @@ export function ControlPanel () {
       classWorkerRef.current = null
       setContentKind(null)
       setInferenceBackend('heuristic')
+      setInferenceLatencyMs(null)
       setNpuAvailable(null)
       return
     }
@@ -315,11 +420,17 @@ export function ControlPanel () {
     worker.onmessage = (event: MessageEvent<{
       type?: string
       kind?: ContentKind
+      signals?: SceneSignals
       backend?: InferenceBackend
       npuAvailable?: boolean
+      latencyMs?: number
     }>) => {
       if (event.data.backend !== undefined) setInferenceBackend(event.data.backend)
       if (event.data.npuAvailable !== undefined) setNpuAvailable(event.data.npuAvailable)
+      if (event.data.latencyMs !== undefined) setInferenceLatencyMs(event.data.latencyMs)
+      if (event.data.signals !== undefined) {
+        browserCaptureRef.current?.setSceneSignals(event.data.signals)
+      }
       if (event.data.type === 'class' && event.data.kind !== undefined) setContentKind(event.data.kind)
     }
     worker.postMessage({
@@ -334,13 +445,180 @@ export function ControlPanel () {
     }
   }, [adaptiveMode, allowWebGpuInfer, capabilities?.isTesla])
 
+  useEffect(() => {
+    let cancelled = false
+    const kind = ambientEffect === 'off' ? null : ambientEffect
+
+    if (browserCaptureRunning) {
+      if (ambientRunnerRef.current !== null) {
+        ambientRunnerRef.current.stop()
+        ambientRunnerRef.current = null
+        appliedStandaloneAudioRef.current = null
+        setAmbientPreviewHex(null)
+        setAmbientFps(0)
+      }
+      browserCaptureRef.current?.setEffect(kind, effectParams)
+
+      if (!audioReactiveEnabled) {
+        captureAudioStartingRef.current = false
+        if (captureAudioRef.current !== null) {
+          void captureAudioRef.current.stop()
+          captureAudioRef.current = null
+        }
+        browserCaptureRef.current?.setAudioActive(false)
+        return () => { cancelled = true }
+      }
+
+      if (captureAudioRef.current === null && !captureAudioStartingRef.current && browserCaptureRef.current !== null) {
+        const muxer = browserCaptureRef.current.getMuxer()
+        const leds = configLedCount(effectiveConfig)
+        captureAudioStartingRef.current = true
+        void import('#lib/audio-capture').then(async ({ createAudioCapture }) => {
+          try {
+            if (cancelled || !mountedRef.current || !browserCaptureRunningRef.current) return
+            const ctrl = createAudioCapture({
+              leds,
+              muxer,
+              onError: (msg) => {
+                if (mountedRef.current) setCaptureError(msg)
+              }
+            })
+            captureAudioRef.current = ctrl
+            const res = await ctrl.start()
+            if (cancelled || !mountedRef.current) {
+              await ctrl.stop()
+              if (captureAudioRef.current === ctrl) captureAudioRef.current = null
+              return
+            }
+            if (!res.ok) {
+              captureAudioRef.current = null
+              setAudioReactiveEnabled(false)
+              if (res.error !== undefined) {
+                if (res.cancelled) toast.warning('Ses tepkisi başlatılmadı', { description: res.error })
+                else setCaptureError(res.error)
+              }
+            }
+          } finally {
+            captureAudioStartingRef.current = false
+          }
+        })
+      }
+      return () => { cancelled = true }
+    }
+
+    captureAudioStartingRef.current = false
+    if (captureAudioRef.current !== null) {
+      void captureAudioRef.current.stop()
+      captureAudioRef.current = null
+    }
+
+    if (kind === null && !audioReactiveEnabled) {
+      if (ambientRunnerRef.current !== null) {
+        ambientRunnerRef.current.stop()
+        ambientRunnerRef.current = null
+        appliedStandaloneAudioRef.current = null
+        setAmbientPreviewHex(null)
+        setAmbientFps(0)
+      }
+      return () => { cancelled = true }
+    }
+
+    if (extensionActiveRef.current) {
+      if (ambientRunnerRef.current !== null) {
+        ambientRunnerRef.current.stop()
+        ambientRunnerRef.current = null
+        appliedStandaloneAudioRef.current = null
+        setAmbientPreviewHex(null)
+        setAmbientFps(0)
+      }
+      if (audioReactiveEnabled) setAudioReactiveEnabled(false)
+      if (ambientEffect !== 'off') setAmbientEffect('off')
+      setCaptureError('Eklenti yakalaması etkinken tarayıcı efekt/ses modu başlatılamaz.')
+      return () => { cancelled = true }
+    }
+
+    const syncStandaloneRunner = async () => {
+      let runner = ambientRunnerRef.current
+      if (runner === null) {
+        const { createAmbientOutputRunner } = await import('#lib/browser-capture')
+        if (cancelled || !mountedRef.current || browserCaptureRunningRef.current) return
+        if (ambientRunnerRef.current === null) {
+          runner = createAmbientOutputRunner({
+            config: effectiveConfig,
+            brightness,
+            enabled: isEnabled,
+            solidLinear: activeMode === 'solid' ? toLinearTuple(color, brightness) : null,
+            onWireFrame: (wireFrame, meta) => {
+              if (!firmwareFlashingRef.current && directSerialLink.snapshot().connected) {
+                if (meta?.urgent === true) {
+                  void directSerialLink.sendUrgentFrame(wireFrame)
+                } else {
+                  directSerialLink.sendFrame(wireFrame)
+                }
+              }
+            },
+            onFrame: (frame) => {
+              if (!mountedRef.current) return
+              setAmbientPreviewHex(frame.previewHex)
+              setAmbientFps(frame.fps)
+            },
+            onError: (msg) => {
+              if (mountedRef.current) setCaptureError(msg)
+            }
+          })
+          ambientRunnerRef.current = runner
+          appliedStandaloneAudioRef.current = null
+          runner.start()
+        } else {
+          runner = ambientRunnerRef.current
+        }
+      }
+
+      runner.setConfig(effectiveConfig)
+      runner.setTargetOutputHz(targetOutputHz)
+      runner.setBrightness(brightness)
+      runner.setEnabled(isEnabled)
+      runner.setSolidLinear(activeMode === 'solid' ? toLinearTuple(color, brightness) : null)
+      runner.setEffect(kind, effectParams)
+
+      if (appliedStandaloneAudioRef.current !== audioReactiveEnabled) {
+        appliedStandaloneAudioRef.current = audioReactiveEnabled
+        const audioRes = await runner.setAudioEnabled(audioReactiveEnabled)
+        if (cancelled || !mountedRef.current) return
+        if (audioReactiveEnabled && !audioRes.ok) {
+          appliedStandaloneAudioRef.current = false
+          setAudioReactiveEnabled(false)
+          if (audioRes.error !== undefined) {
+            if (audioRes.cancelled) toast.warning('Ses tepkisi başlatılmadı', { description: audioRes.error })
+            else setCaptureError(audioRes.error)
+          }
+        }
+      }
+    }
+
+    void syncStandaloneRunner()
+    return () => { cancelled = true }
+  }, [
+    activeMode,
+    ambientEffect,
+    audioReactiveEnabled,
+    brightness,
+    browserCaptureRunning,
+    color,
+    directSerialLink,
+    effectParams,
+    effectiveConfig,
+    isEnabled,
+    targetOutputHz
+  ])
+
   // Cloud Presets state
   const [presets, setPresets] = useState<LocalPreset[]>([])
   const [presetsLoading, setPresetsLoading] = useState(false)
   const [presetsError, setPresetsError] = useState<string | null>(null)
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null)
   const [presetName, setPresetName] = useState('')
-  const [presetBusy, setPresetBusy] = useState<'save' | 'delete' | null>(null)
+  const [presetBusy, setPresetBusy] = useState<'save' | 'delete' | 'export' | 'import' | null>(null)
 
   const dispatchColorCommand = useCallback(async (command: SolidColorCommand) => {
     const seq = ++colorSeqRef.current
@@ -360,15 +638,19 @@ export function ControlPanel () {
 
     const reason = reply.error ?? 'eklenti yanıt vermedi'
     if (isExtensionAbsentError(reason)) {
+      const pageRunnerActive =
+        browserCaptureRunningRef.current ||
+        ambientRunnerRef.current !== null ||
+        standaloneActiveRef.current
       if (directSerialLink.snapshot().connected) {
-        if (browserCaptureRunningRef.current) {
+        if (pageRunnerActive) {
           setColorSyncNote({
             tone: 'muted',
             text: command.mode === 'off'
-              ? 'Tarayıcı yakalaması USB üzerinden kapatıldı.'
+              ? 'Tarayıcı çıkışı USB üzerinden kapatıldı.'
               : command.mode === 'solid'
-                ? 'Sabit renk tarayıcı yakalama hattından USB’ye gönderildi.'
-                : 'Canlı ekran yakalama doğrudan USB üzerinden çalışıyor.'
+                ? 'Sabit renk tarayıcı hattından USB’ye gönderildi.'
+                : 'Canlı tarayıcı çıkışı doğrudan USB üzerinden çalışıyor.'
           })
           return
         }
@@ -376,7 +658,10 @@ export function ControlPanel () {
           ? [0, 0, 0]
           : (command.linear ?? [0, 0, 0])
         const frame = buildSolidAfxFrame(config, linear)
-        const sent = directSerialLink.sendFrame(frame)
+        const sent = command.mode === 'off'
+          ? await directSerialLink.sendUrgentFrame(frame)
+          : directSerialLink.sendFrame(frame)
+        if (!mountedRef.current || seq !== colorSeqRef.current) return
         setColorSyncNote({
           tone: sent ? 'muted' : 'danger',
           text: sent
@@ -385,10 +670,10 @@ export function ControlPanel () {
         })
         return
       }
-      if (browserCaptureRunningRef.current) {
+      if (pageRunnerActive) {
         setColorSyncNote({
           tone: 'muted',
-          text: 'Tarayıcı yakalaması yalnızca önizlemede çalışıyor (USB bağlı değil).'
+          text: 'Tarayıcı çıkışı yalnızca önizlemede çalışıyor (USB bağlı değil).'
         })
         return
       }
@@ -411,21 +696,27 @@ export function ControlPanel () {
     setIsEnabled(true)
     browserCaptureRef.current?.setEnabled(true)
     browserCaptureRef.current?.setSolidLinear(linear)
+    ambientRunnerRef.current?.setEnabled(true)
+    ambientRunnerRef.current?.setSolidLinear(linear)
     void dispatchColorCommand({ mode: 'solid', linear, brightness: nextBrightness })
   }, [dispatchColorCommand])
 
   const handleTogglePower = useCallback((nextEnabled: boolean) => {
     setIsEnabled(nextEnabled)
     browserCaptureRef.current?.setEnabled(nextEnabled)
+    ambientRunnerRef.current?.setEnabled(nextEnabled)
     if (!nextEnabled) {
       void dispatchColorCommand({ mode: 'off', brightness })
     } else if (activeMode === 'solid') {
       const linear = toLinearTuple(color, brightness)
       browserCaptureRef.current?.setSolidLinear(linear)
+      ambientRunnerRef.current?.setSolidLinear(linear)
       void dispatchColorCommand({ mode: 'solid', linear, brightness })
     } else {
       browserCaptureRef.current?.setSolidLinear(null)
       browserCaptureRef.current?.setBrightness(brightness)
+      ambientRunnerRef.current?.setSolidLinear(null)
+      ambientRunnerRef.current?.setBrightness(brightness)
       void dispatchColorCommand({ mode: 'capture', brightness })
     }
   }, [activeMode, brightness, color, dispatchColorCommand])
@@ -436,6 +727,9 @@ export function ControlPanel () {
     browserCaptureRef.current?.setEnabled(true)
     browserCaptureRef.current?.setSolidLinear(null)
     browserCaptureRef.current?.setBrightness(brightness)
+    ambientRunnerRef.current?.setEnabled(true)
+    ambientRunnerRef.current?.setSolidLinear(null)
+    ambientRunnerRef.current?.setBrightness(brightness)
     void dispatchColorCommand({ mode: 'capture', brightness })
   }, [brightness, dispatchColorCommand])
 
@@ -443,8 +737,11 @@ export function ControlPanel () {
     const next = Array.isArray(value) ? (value[0] ?? 0) : value
     setBrightness(next)
     browserCaptureRef.current?.setBrightness(next)
+    ambientRunnerRef.current?.setBrightness(next)
     if (activeMode === 'solid' && isEnabled) {
-      browserCaptureRef.current?.setSolidLinear(toLinearTuple(color, next))
+      const linear = toLinearTuple(color, next)
+      browserCaptureRef.current?.setSolidLinear(linear)
+      ambientRunnerRef.current?.setSolidLinear(linear)
     }
     const now = Date.now()
     if (now - brightnessThrottleRef.current >= 80) {
@@ -464,6 +761,7 @@ export function ControlPanel () {
       commitSolid(color, next)
     } else {
       browserCaptureRef.current?.setBrightness(next)
+      ambientRunnerRef.current?.setBrightness(next)
       if (isEnabled) {
         void dispatchColorCommand({ mode: 'capture', brightness: next })
       } else {
@@ -471,6 +769,34 @@ export function ControlPanel () {
       }
     }
   }, [activeMode, color, commitSolid, dispatchColorCommand, isEnabled])
+
+  const stopPageOutputsForExtension = useCallback(() => {
+    standaloneActiveRef.current = false
+    if (browserCaptureRunningRef.current) {
+      browserCaptureRef.current?.stop()
+      setBrowserCaptureRunning(false)
+      setBrowserPreviewHex(null)
+      setBrowserCaptureFps(0)
+      setCaptureStream(null)
+      setCaptureTelemetry(null)
+    }
+    captureAudioStartingRef.current = false
+    if (captureAudioRef.current !== null) {
+      void captureAudioRef.current.stop()
+      captureAudioRef.current = null
+    }
+    if (ambientRunnerRef.current !== null) {
+      ambientRunnerRef.current.stop()
+      ambientRunnerRef.current = null
+      appliedStandaloneAudioRef.current = null
+      setAmbientPreviewHex(null)
+      setAmbientFps(0)
+    }
+    setAudioReactiveEnabled(false)
+    setAmbientEffect('off')
+    setActiveMode('capture')
+    setIsEnabled(true)
+  }, [])
 
   const handleToggleBrowserCapture = useCallback(async () => {
     setCaptureError(null)
@@ -495,6 +821,13 @@ export function ControlPanel () {
     }
 
     setBrowserCaptureStarting(true)
+    if (ambientRunnerRef.current !== null) {
+      ambientRunnerRef.current.stop()
+      ambientRunnerRef.current = null
+      appliedStandaloneAudioRef.current = null
+      setAmbientPreviewHex(null)
+      setAmbientFps(0)
+    }
     const capture = await ensureBrowserCapture()
     if (!mountedRef.current) return
     capture.setConfig(effectiveConfig)
@@ -502,6 +835,15 @@ export function ControlPanel () {
     capture.setBrightness(brightness)
     capture.setEnabled(true)
     capture.setSolidLinear(null)
+    capture.setBackgroundLinear(backgroundLinear)
+    capture.setSignalTimeoutMs(signalTimeoutMs)
+    capture.setGpuCaptureEnabled(gpuCaptureEnabled)
+    capture.setSceneOptions({
+      subtitleMaskEnabled,
+      smartLetterboxEnabled,
+      flashGuardEnabled
+    })
+    capture.setEffect(ambientEffect === 'off' ? null : ambientEffect, effectParams)
 
     const result = await capture.start()
     if (!mountedRef.current) return
@@ -516,7 +858,20 @@ export function ControlPanel () {
     if (!result.cancelled) {
       setCaptureError(result.error ?? 'Tarayıcı ekran yakalama başlatılamadı.')
     }
-  }, [brightness, config, ensureBrowserCapture])
+  }, [
+    ambientEffect,
+    backgroundLinear,
+    brightness,
+    effectParams,
+    effectiveConfig,
+    ensureBrowserCapture,
+    flashGuardEnabled,
+    gpuCaptureEnabled,
+    signalTimeoutMs,
+    smartLetterboxEnabled,
+    subtitleMaskEnabled,
+    targetOutputHz
+  ])
 
   const handleStartExtensionCapture = useCallback(async () => {
     setCaptureError(null)
@@ -533,15 +888,14 @@ export function ControlPanel () {
     if (!mountedRef.current) return
     setExtStarting(false)
     if (result.ok) {
-      setActiveMode('capture')
-      setIsEnabled(true)
+      stopPageOutputsForExtension()
       void dispatchColorCommand({ mode: 'capture', brightness })
       return
     }
     if (!result.cancelled) {
       setCaptureError(result.error ?? 'Eklenti ekran yakalamayı başlatamadı.')
     }
-  }, [brightness, dispatchColorCommand])
+  }, [brightness, dispatchColorCommand, stopPageOutputsForExtension])
 
   useEffect(() => {
     try {
@@ -556,17 +910,15 @@ export function ControlPanel () {
     }
   }, [])
 
-  const handleApplyPreset = useCallback(() => {
+  const handleApplyPreset = useCallback(async () => {
     if (selectedPresetId === null) return
     const preset = presets.find((item) => item.id === selectedPresetId)
     if (preset === undefined) return
 
-    const raw = 'config' in preset.payload && preset.payload.config !== undefined
-      ? preset.payload.config
-      : preset.payload
-
     try {
-      const parsed = parseEngineConfig(raw)
+      const { migratePresetPayload } = await import('#lib/local-presets-io')
+      const { config: parsed } = migratePresetPayload(preset.payload)
+      if (!mountedRef.current) return
       syncVersionRef.current += 1
       setExternalLayoutSync({ config: parsed, version: syncVersionRef.current })
       setPresetName(preset.name)
@@ -574,6 +926,7 @@ export function ControlPanel () {
         description: `"${preset.name}" düzenleyiciye aktarıldı. Motora göndermek için Uygula'ya basın.`
       })
     } catch (error) {
+      if (!mountedRef.current) return
       toast.danger('Profil okunamadı', {
         description: error instanceof Error ? error.message : String(error)
       })
@@ -595,7 +948,11 @@ export function ControlPanel () {
     setPresetBusy('save')
     setPresetsError(null)
     try {
-      const updated = upsertLocalPreset({ id, name: trimmed, payload: { schemaVersion: 1, config: draftConfig } })
+      const updated = upsertLocalPreset({
+        id,
+        name: trimmed,
+        payload: { version: PRESET_SCHEMA_VERSION, config: draftConfig }
+      })
       if (!mountedRef.current) return
       setPresets(updated)
       setSelectedPresetId(id)
@@ -611,6 +968,57 @@ export function ControlPanel () {
       if (mountedRef.current) setPresetBusy(null)
     }
   }, [draftConfig, presetName, presets])
+
+  const handleExportPresets = useCallback(async () => {
+    if (presets.length === 0) return
+    setPresetBusy('export')
+    setPresetsError(null)
+    try {
+      const [{ exportPresetsToJson }, { downloadJsonFile }] = await Promise.all([
+        import('#lib/local-presets-io'),
+        import('#lib/file-picker')
+      ])
+      const json = exportPresetsToJson(presets)
+      downloadJsonFile('ambiflux-profiller-v2.json', json)
+      toast.success('Profiller dışa aktarıldı', {
+        description: `${presets.length} profil JSON dosyası olarak indirildi.`
+      })
+    } catch (error) {
+      if (!mountedRef.current) return
+      const message = error instanceof Error ? error.message : 'Profiller dışa aktarılamadı.'
+      setPresetsError(message)
+      toast.danger('Dışa aktarma başarısız', { description: message })
+    } finally {
+      if (mountedRef.current) setPresetBusy(null)
+    }
+  }, [presets])
+
+  const handleImportPresets = useCallback(async () => {
+    setPresetBusy('import')
+    setPresetsError(null)
+    try {
+      const { pickJsonFile } = await import('#lib/file-picker')
+      const picked = await pickJsonFile()
+      if (picked === null || !mountedRef.current) return
+      const { importPresetsIntoStorage } = await import('#lib/local-presets-io')
+      const { presets: nextList, importedCount } = importPresetsIntoStorage(picked.text)
+      if (!mountedRef.current) return
+      setPresets(nextList)
+      if (nextList.length > 0) {
+        setSelectedPresetId((prev) => prev ?? nextList[0]!.id)
+      }
+      toast.success('Profiller içe aktarıldı', {
+        description: `${importedCount} profil "${picked.name}" dosyasından aktarıldı.`
+      })
+    } catch (error) {
+      if (!mountedRef.current) return
+      const message = error instanceof Error ? error.message : 'Profiller içe aktarılamadı.'
+      setPresetsError(message)
+      toast.danger('İçe aktarma başarısız', { description: message })
+    } finally {
+      if (mountedRef.current) setPresetBusy(null)
+    }
+  }, [])
 
   const handleDeletePreset = useCallback(() => {
     if (selectedPresetId === null) return
@@ -642,15 +1050,23 @@ export function ControlPanel () {
   const extensionAvailable = deviceStatus?.probe?.available === true && capabilities?.isTesla !== true
   const extensionRunning = extensionAvailable && deviceStatus.state === 'running'
   const extensionActive = extensionAvailable && (deviceStatus.state === 'running' || deviceStatus.state === 'starting')
+  standaloneActiveRef.current = !browserCaptureRunning && (ambientEffect !== 'off' || audioReactiveEnabled)
+  const standaloneActive = standaloneActiveRef.current
   const livePreviewHex = browserCaptureRunning
     ? browserPreviewHex
-    : (extensionRunning ? (deviceStatus.stats?.preview ?? null) : null)
+    : (standaloneActive
+        ? ambientPreviewHex
+        : (extensionRunning ? (deviceStatus.stats?.preview ?? null) : null))
   const liveSourceLabel = browserCaptureRunning
     ? 'Tarayıcı yakalama'
-    : (extensionRunning ? 'Eklenti yakalama' : null)
+    : (standaloneActive
+        ? (audioReactiveEnabled && ambientEffect === 'off' ? 'Ses tepkisi' : 'Ortam efekti')
+        : (extensionRunning ? 'Eklenti yakalama' : null))
   const liveFps = browserCaptureRunning
     ? browserCaptureFps
-    : (extensionRunning ? (deviceStatus.stats?.outputFps ?? 0) : 0)
+    : (standaloneActive
+        ? ambientFps
+        : (extensionRunning ? (deviceStatus.stats?.outputFps ?? 0) : 0))
 
   // What would go on the wire. Shown because it is the fastest way to see that
   // the linear decode is doing something: a mid sRGB value lands far lower in
@@ -687,6 +1103,73 @@ export function ControlPanel () {
     } catch { /* ignore */ }
   }, [])
 
+  const handleSignalLossModeChange = useCallback((mode: SignalLossMode) => {
+    setSignalLossMode(mode)
+    try {
+      localStorage.setItem('ambiflux.signalLossMode', mode)
+    } catch { /* ignore */ }
+  }, [])
+
+  const handleSignalTimeoutMsChange = useCallback((ms: number) => {
+    const clamped = Math.max(500, Math.min(30000, Math.round(ms)))
+    setSignalTimeoutMs(clamped)
+    try {
+      localStorage.setItem('ambiflux.signalTimeoutMs', String(clamped))
+    } catch { /* ignore */ }
+  }, [])
+
+  const handleGpuCaptureEnabledChange = useCallback((enabled: boolean) => {
+    setGpuCaptureEnabled(enabled)
+    try {
+      if (enabled) localStorage.setItem('ambiflux.gpuCaptureEnabled', '1')
+      else localStorage.removeItem('ambiflux.gpuCaptureEnabled')
+    } catch { /* ignore */ }
+  }, [])
+
+  const handleSubtitleMaskChange = useCallback((enabled: boolean) => {
+    setSubtitleMaskEnabled(enabled)
+    try {
+      if (enabled) localStorage.setItem('ambiflux.subtitleMask', '1')
+      else localStorage.removeItem('ambiflux.subtitleMask')
+    } catch { /* ignore */ }
+  }, [])
+
+  const handleSmartLetterboxChange = useCallback((enabled: boolean) => {
+    setSmartLetterboxEnabled(enabled)
+    try {
+      if (enabled) localStorage.setItem('ambiflux.smartLetterbox', '1')
+      else localStorage.removeItem('ambiflux.smartLetterbox')
+    } catch { /* ignore */ }
+  }, [])
+
+  const handleFlashGuardChange = useCallback((enabled: boolean) => {
+    setFlashGuardEnabled(enabled)
+    try {
+      if (enabled) localStorage.setItem('ambiflux.flashGuard', '1')
+      else localStorage.removeItem('ambiflux.flashGuard')
+    } catch { /* ignore */ }
+  }, [])
+
+  const handleAmbientEffectChange = useCallback((effect: AmbientEffectOption) => {
+    setCaptureError(null)
+    standaloneActiveRef.current = !browserCaptureRunningRef.current && (effect !== 'off' || audioReactiveEnabled)
+    setAmbientEffect(effect)
+    if (effect !== 'off') {
+      setActiveMode('capture')
+      setIsEnabled(true)
+    }
+  }, [audioReactiveEnabled])
+
+  const handleAudioReactiveChange = useCallback((enabled: boolean) => {
+    setCaptureError(null)
+    standaloneActiveRef.current = !browserCaptureRunningRef.current && (ambientEffect !== 'off' || enabled)
+    setAudioReactiveEnabled(enabled)
+    if (enabled) {
+      setActiveMode('capture')
+      setIsEnabled(true)
+    }
+  }, [ambientEffect])
+
   const serialStats = directSerial.connected ? directSerialLink.writerStats() : null
 
   const monitorPreview: MonitorPreviewProps = {
@@ -714,10 +1197,32 @@ export function ControlPanel () {
     adaptiveMode,
     activeContentKind,
     inferenceBackend,
+    inferenceLatencyMs,
     npuAvailable,
     allowWebGpuInfer,
     onAdaptiveModeChange: handleAdaptiveModeChange,
     onAllowWebGpuInferChange: handleAllowWebGpuInferChange,
+    ambientEffect,
+    effectSpeed,
+    effectTemperature,
+    onAmbientEffectChange: handleAmbientEffectChange,
+    onEffectSpeedChange: setEffectSpeed,
+    onEffectTemperatureChange: setEffectTemperature,
+    audioReactiveEnabled,
+    audioCaptureSupported,
+    onAudioReactiveChange: handleAudioReactiveChange,
+    signalLossMode,
+    signalTimeoutMs,
+    onSignalLossModeChange: handleSignalLossModeChange,
+    onSignalTimeoutMsChange: handleSignalTimeoutMsChange,
+    gpuCaptureEnabled,
+    onGpuCaptureEnabledChange: handleGpuCaptureEnabledChange,
+    subtitleMaskEnabled,
+    smartLetterboxEnabled,
+    flashGuardEnabled,
+    onSubtitleMaskChange: handleSubtitleMaskChange,
+    onSmartLetterboxChange: handleSmartLetterboxChange,
+    onFlashGuardChange: handleFlashGuardChange,
     telemetry: browserCaptureRunning ? captureTelemetry : null,
     serialStats,
     repickHint,
@@ -884,8 +1389,10 @@ export function ControlPanel () {
                   presetsError={presetsError}
                   presetsLoading={presetsLoading}
                   selectedPresetId={selectedPresetId}
-                  onApply={handleApplyPreset}
+                  onApply={() => { void handleApplyPreset() }}
                   onDelete={() => { void handleDeletePreset() }}
+                  onExport={() => { void handleExportPresets() }}
+                  onImport={() => { void handleImportPresets() }}
                   onPresetNameChange={setPresetName}
                   onSave={() => { void handleSavePreset() }}
                   onSelectPreset={setSelectedPresetId}
@@ -921,26 +1428,22 @@ export function ControlPanel () {
                 void directSerialLink.connect(requestNew).then((ok) => {
                   if (ok && isEnabled && activeMode === 'solid') {
                     const frame = buildSolidAfxFrame(config, toLinearTuple(color, brightness))
-                    directSerialLink.sendFrame(frame)
+                    void directSerialLink.sendUrgentFrame(frame)
                   }
                 })
               }}
-              onDisconnectSerial={() => {
+              onDisconnectSerial={async () => {
                 if (directSerialLink.snapshot().connected) {
-                  directSerialLink.sendFrame(buildSolidAfxFrame(config, [0, 0, 0]))
+                  await directSerialLink.sendUrgentFrame(buildSolidAfxFrame(config, [0, 0, 0]))
                 }
-                void directSerialLink.disconnect()
+                await directSerialLink.disconnect()
               }}
               onExtensionCaptureStarted={() => {
-                if (browserCaptureRunningRef.current) {
-                  browserCaptureRef.current?.stop()
-                  setBrowserCaptureRunning(false)
-                  setBrowserPreviewHex(null)
-                  setBrowserCaptureFps(0)
-                }
-                setActiveMode('capture')
-                setIsEnabled(true)
+                stopPageOutputsForExtension()
                 void dispatchColorCommand({ mode: 'capture', brightness })
+              }}
+              onFirmwareFlashingChange={(flashing) => {
+                firmwareFlashingRef.current = flashing
               }}
               onStatusChange={setDeviceStatus}
               onToggleBrowserCapture={() => { void handleToggleBrowserCapture() }}

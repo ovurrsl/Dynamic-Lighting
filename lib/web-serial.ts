@@ -98,6 +98,7 @@ export interface DirectSerialLink {
   connect (requestNew?: boolean): Promise<boolean>
   disconnect (): Promise<void>
   sendFrame (bytes: Uint8Array): boolean
+  sendUrgentFrame (bytes: Uint8Array): Promise<boolean>
 }
 
 export function createDirectSerialLink (): DirectSerialLink {
@@ -244,6 +245,11 @@ export function createDirectSerialLink (): DirectSerialLink {
     return writer.send(bytes)
   }
 
+  const sendUrgentFrame = (bytes: Uint8Array): Promise<boolean> => {
+    if (writer === null) return Promise.resolve(false)
+    return writer.sendUrgent(bytes)
+  }
+
   const subscribe = (listener: (snap: DirectSerialSnapshot) => void): () => void => {
     listeners.add(listener)
     listener(snapshot())
@@ -259,6 +265,7 @@ export function createDirectSerialLink (): DirectSerialLink {
     refreshPaired,
     connect,
     disconnect,
-    sendFrame
+    sendFrame,
+    sendUrgentFrame
   }
 }

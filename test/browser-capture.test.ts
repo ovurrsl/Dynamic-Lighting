@@ -4,13 +4,17 @@ import assert from 'node:assert/strict'
 import {
   CAPTURE_GRID_H,
   CAPTURE_GRID_W,
+  createAmbientOutputRunner,
   createBrowserCapture,
   createBrowserCapturePipeline,
+  createDisplayFrameSource,
   encodePreviewHex,
   isDisplayCaptureSupported
 } from '#lib/browser-capture'
 import { DEFAULT_ENGINE_CONFIG, type EngineConfig } from '#lib/engine/config'
+import { PRIORITY_SLOTS } from '#lib/engine/priority'
 import { FrameParser, frameSize } from '#lib/engine/protocol'
+import type { CapturedFrame } from '#lib/engine/frame-source'
 import { srgbToLinear } from '#lib/light'
 
 function makeSolidRgba (r: number, g: number, b: number, a = 255): Uint8ClampedArray {
@@ -429,5 +433,349 @@ describe('browser-capture', () => {
     assert.equal(cap.getStream(), null)
     assert.equal(streamEvents[0], fakeStream)
     assert.equal(streamEvents[streamEvents.length - 1], null)
+  })
+
+  it('arbitrates PriorityMuxer timeout -> background / blackout and effect/audio/solid/off priorities', () => {
+    let now = 0
+    const config: EngineConfig = {
+      layout: {
+        kind: 'classic',
+        top: 2,
+        right: 0,
+        bottom: 0,
+        left: 0,
+        depthTopBottom: 0.1,
+        depthLeftRight: 0.1,
+        start: 'top-left',
+        clockwise: true
+      },
+      blacklist: [],
+      colorOrder: { order: 'rgb' },
+      smoothing: { mode: 'linear', settlingMs: 0 },
+      border: { enabled: false }
+    }
+    const pipeline = createBrowserCapturePipeline(config, () => now)
+    pipeline.setSignalTimeoutMs(1000)
+    pipeline.setBackgroundLinear([0, 0, 1])
+
+    // Capture frame wins initially
+    pipeline.processRgba(makeSolidRgba(255, 0, 0), now)
+    const capTick = pipeline.tick(now)
+    assert.equal(capTick?.previewHex, 'ff0000ff0000')
+    assert.deepEqual(pipeline.activeSource(), { priority: PRIORITY_SLOTS.CAPTURE, component: 'capture' })
+
+    // Before timeout, capture stays active
+    now = 900
+    assert.equal(pipeline.tick(now)?.previewHex, 'ff0000ff0000')
+
+    // Past timeoutMs (1000 ms), falls back to BACKGROUND (blue)
+    now = 1000
+    const bgTick = pipeline.tick(now)
+    assert.equal(bgTick?.previewHex, '0000ff0000ff')
+    assert.deepEqual(pipeline.activeSource(), { priority: PRIORITY_SLOTS.BACKGROUND, component: 'background' })
+
+    // Clearing background falls back to black when no source is active
+    pipeline.setBackgroundLinear(null)
+    now = 1020
+    assert.equal(pipeline.tick(now)?.previewHex, '000000000000')
+    assert.equal(pipeline.activeSource(), null)
+
+    // Audio beats capture, Effect beats audio, Solid beats effect, Off beats solid
+    pipeline.processRgba(makeSolidRgba(255, 0, 0), now)
+    pipeline.pushAudioFrame(new Float32Array([0, 1, 0, 0, 1, 0]), undefined, now)
+    now += 20
+    assert.equal(pipeline.tick(now)?.previewHex, '00ff0000ff00')
+    assert.equal(pipeline.activeSource()?.priority, PRIORITY_SLOTS.AUDIO)
+
+    pipeline.setEffect('warm-white', { temperature: 2700, intensity: 1 })
+    now += 20
+    const effTick = pipeline.tick(now)
+    assert.ok(effTick !== null && effTick.previewHex !== '00ff0000ff00')
+    assert.equal(pipeline.activeSource()?.priority, PRIORITY_SLOTS.EFFECT)
+
+    pipeline.setSolidLinear([1, 1, 1])
+    now += 20
+    assert.equal(pipeline.tick(now)?.previewHex, 'ffffffffffff')
+    assert.equal(pipeline.activeSource()?.priority, PRIORITY_SLOTS.SOLID)
+
+    pipeline.setEnabled(false)
+    now += 20
+    assert.equal(pipeline.tick(now)?.previewHex, '000000000000')
+    assert.equal(pipeline.activeSource()?.priority, PRIORITY_SLOTS.OFF)
+  })
+
+  it('handles narrow crop + large letterbox border safely and applies per-frame scene guards + oklab smoothing', () => {
+    let now = 0
+    const config: EngineConfig = {
+      layout: {
+        kind: 'classic',
+        top: 1,
+        right: 0,
+        bottom: 3,
+        left: 0,
+        depthTopBottom: 0.15,
+        depthLeftRight: 0.1,
+        start: 'top-left',
+        clockwise: true
+      },
+      blacklist: [],
+      colorOrder: { order: 'rgb' },
+      smoothing: { mode: 'asymmetric', colorSpace: 'oklab' },
+      border: { enabled: true },
+      crop: { xMin: 0.45, xMax: 0.55, yMin: 0.45, yMax: 0.55 }
+    }
+    const pipeline = createBrowserCapturePipeline(config, () => now)
+    // Letterbox frame with big top/bottom bars must never throw RangeError with narrow crop
+    const letterbox = new Uint8ClampedArray(CAPTURE_GRID_W * CAPTURE_GRID_H * 4)
+    for (let y = 0; y < CAPTURE_GRID_H; y++) {
+      const bar = y < 20 || y >= CAPTURE_GRID_H - 20
+      for (let x = 0; x < CAPTURE_GRID_W; x++) {
+        const i = (y * CAPTURE_GRID_W + x) * 4
+        letterbox[i] = bar ? 0 : 200
+        letterbox[i + 1] = bar ? 0 : 120
+        letterbox[i + 2] = bar ? 0 : 40
+        letterbox[i + 3] = 255
+      }
+    }
+    pipeline.processRgba(letterbox, now)
+    assert.ok(pipeline.tick(now) !== null)
+
+    // Scene guards: subtitle mask, smart letterbox, and per-frame flash guard
+    const sceneConfig: EngineConfig = {
+      ...config,
+      crop: undefined,
+      smoothing: { mode: 'linear', settlingMs: 0 },
+      border: { enabled: true }
+    }
+    const scenePipe = createBrowserCapturePipeline(sceneConfig, () => now)
+    scenePipe.setSceneOptions({
+      subtitleMaskEnabled: true,
+      smartLetterboxEnabled: true,
+      flashGuardEnabled: true
+    })
+
+    // Dark frame -> sudden bright flash frame triggers flashGuard immediately on that frame
+    const dark = makeSolidRgba(10, 10, 10)
+    scenePipe.processRgba(dark, now)
+    now += 20
+    scenePipe.tick(now)
+
+    const flash = makeSolidRgba(255, 255, 255)
+    now += 16
+    scenePipe.processRgba(flash, now)
+    const flashOut = scenePipe.tick(now)
+    assert.ok(flashOut !== null)
+    // Top LED should be attenuated below pure white (ff -> <= ~b0 in sRGB for 0.4 linear gain)
+    const redByte = parseInt(flashOut.previewHex.slice(0, 2), 16)
+    assert.ok(redByte < 200, `expected flash-guarded sRGB byte < 200, got ${redByte}`)
+
+    // Subtitle spike at bottom center should be attenuated compared to full brightness
+    const subFrame = new Uint8ClampedArray(CAPTURE_GRID_W * CAPTURE_GRID_H * 4)
+    for (let y = 0; y < CAPTURE_GRID_H; y++) {
+      for (let x = 0; x < CAPTURE_GRID_W; x++) {
+        const i = (y * CAPTURE_GRID_W + x) * 4
+        const isSub = y >= Math.floor(CAPTURE_GRID_H * 0.8) && x >= Math.floor(CAPTURE_GRID_W * 0.35) && x <= Math.floor(CAPTURE_GRID_W * 0.65)
+        subFrame[i] = isSub ? 255 : 20
+        subFrame[i + 1] = isSub ? 255 : 20
+        subFrame[i + 2] = isSub ? 255 : 20
+        subFrame[i + 3] = 255
+      }
+    }
+    now += 2000 // let flashGuard recover
+    scenePipe.processRgba(subFrame, now)
+    const subOut = scenePipe.tick(now)
+    assert.ok(subOut !== null)
+    // LED 2 is bottom center (order: top=1, bottom=3 -> LED 2 is bottom center)
+    const bottomCenterR = parseInt(subOut.previewHex.slice(12, 14), 16)
+    assert.ok(bottomCenterR < 200, `expected subtitle spike masked < 200, got ${bottomCenterR}`)
+  })
+
+  it('keeps static live desktop lit while mute stops keepalive and triggers signal-loss fallback, and supports AmbientOutputRunner + FrameSource', async () => {
+    const listeners = new Map<string, Array<() => void>>()
+    const mockTrack = {
+      readyState: 'live',
+      muted: false,
+      stop: () => {},
+      addEventListener: (ev: string, cb: () => void) => {
+        const arr = listeners.get(ev) ?? []
+        arr.push(cb)
+        listeners.set(ev, arr)
+      }
+    }
+    const fakeStream = {
+      getVideoTracks: () => [mockTrack],
+      getTracks: () => [mockTrack]
+    }
+    const posted: { handler: ((event: MessageEvent) => void) | null } = { handler: null }
+    Object.defineProperty(globalThis, 'document', { value: { hidden: false }, configurable: true })
+    Object.defineProperty(globalThis, 'OffscreenCanvas', { value: class {}, configurable: true })
+    Object.defineProperty(globalThis, 'MediaStreamTrackProcessor', {
+      value: class { readonly readable = {} },
+      configurable: true
+    })
+    Object.defineProperty(globalThis, 'Worker', {
+      value: class {
+        set onmessage (h: ((event: MessageEvent) => void) | null) { posted.handler = h }
+        postMessage () {}
+        terminate () {}
+      },
+      configurable: true
+    })
+    Object.defineProperty(globalThis, 'navigator', {
+      value: { mediaDevices: { getDisplayMedia: async () => fakeStream } },
+      configurable: true
+    })
+
+    const wireFrames: Uint8Array[] = []
+    const wireUrgents: Array<boolean | undefined> = []
+    const cap = createBrowserCapture({
+      config: DEFAULT_ENGINE_CONFIG,
+      signalTimeoutMs: 120,
+      backgroundLinear: [0, 0, 1],
+      onWireFrame: (w, meta) => {
+        wireFrames.push(w)
+        wireUrgents.push(meta?.urgent)
+      }
+    })
+    await cap.start()
+    posted.handler?.({ data: { type: 'frame', rgba: makeSolidRgba(255, 0, 0).buffer } } as MessageEvent)
+    // Wait 180 ms without new video frames while track is live & unmuted -> keepalive keeps CAPTURE active
+    await new Promise((r) => setTimeout(r, 180))
+    assert.equal(cap.activeSource()?.priority, PRIORITY_SLOTS.CAPTURE)
+
+    // Fire mute -> keepalive stops -> PriorityMuxer times out to BACKGROUND
+    mockTrack.muted = true
+    for (const cb of listeners.get('mute') ?? []) cb()
+    await new Promise((r) => setTimeout(r, 180))
+    assert.equal(cap.activeSource()?.priority, PRIORITY_SLOTS.BACKGROUND)
+    cap.stop()
+    assert.equal(wireUrgents[wireUrgents.length - 1], true)
+
+    // Capture-less AmbientOutputRunner drives effects + blackout without getDisplayMedia
+    const runnerFrames: string[] = []
+    const runnerUrgents: Array<boolean | undefined> = []
+    const runner = createAmbientOutputRunner({
+      config: DEFAULT_ENGINE_CONFIG,
+      onWireFrame: (_w, meta) => { runnerUrgents.push(meta?.urgent) },
+      onFrame: (f) => { runnerFrames.push(f.previewHex) }
+    })
+    runner.setEffect('rainbow', { speed: 1, intensity: 1 })
+    runner.start()
+    assert.equal(runner.isRunning(), true)
+    assert.equal(runner.activeSource()?.priority, PRIORITY_SLOTS.EFFECT)
+    runner.stop()
+    assert.equal(runner.isRunning(), false)
+    assert.equal(runnerFrames[runnerFrames.length - 1], '000000'.repeat(108))
+    assert.equal(runnerUrgents[runnerUrgents.length - 1], true)
+
+    // Display FrameSource emits CapturedFrame records
+    const src = createDisplayFrameSource()
+    const captured: CapturedFrame[] = []
+    const unsub = src.subscribe((f) => { captured.push(f) })
+    const res = await src.start()
+    assert.equal(res.ok, true)
+    assert.equal(src.isRunning(), true)
+    posted.handler?.({ data: { type: 'frame', rgba: makeSolidRgba(0, 255, 0).buffer } } as MessageEvent)
+    assert.equal(captured.length, 1)
+    assert.equal(captured[0]?.width, CAPTURE_GRID_W)
+    assert.equal(captured[0]?.height, CAPTURE_GRID_H)
+    unsub()
+    src.stop()
+    assert.equal(src.isRunning(), false)
+  })
+
+  it('triggers flashGuard in processGpuColors and keeps AmbientOutputRunner.setAudioEnabled idempotent', async () => {
+    let now = 0
+    const config: EngineConfig = {
+      layout: {
+        kind: 'classic',
+        top: 2,
+        right: 0,
+        bottom: 0,
+        left: 0,
+        depthTopBottom: 0.1,
+        depthLeftRight: 0.1,
+        start: 'top-left',
+        clockwise: true
+      },
+      blacklist: [],
+      colorOrder: { order: 'rgb' },
+      smoothing: { mode: 'linear', settlingMs: 0 },
+      border: { enabled: false }
+    }
+    const pipeline = createBrowserCapturePipeline(config, () => now)
+    pipeline.setSceneOptions({ flashGuardEnabled: true })
+
+    // Dark GPU frame -> sudden white GPU frame triggers flashGuard immediately
+    pipeline.processGpuColors(new Float32Array([0.02, 0.02, 0.02, 0.02, 0.02, 0.02]), now)
+    pipeline.tick(now)
+    now += 16
+    pipeline.processGpuColors(new Float32Array([1, 1, 1, 1, 1, 1]), now)
+    const flashTick = pipeline.tick(now)
+    assert.ok(flashTick !== null)
+    const redByte = parseInt(flashTick.previewHex.slice(0, 2), 16)
+    assert.ok(redByte < 200, `expected GPU flash-guarded sRGB byte < 200, got ${redByte}`)
+
+    // AmbientOutputRunner.setAudioEnabled(true) twice must not restart getUserMedia / AudioContext
+    const origAudioCtx = Object.getOwnPropertyDescriptor(globalThis, 'AudioContext')
+    let getUserMediaCalls = 0
+    let trackStops = 0
+    let ctxCloses = 0
+    Object.defineProperty(globalThis, 'navigator', {
+      value: {
+        mediaDevices: {
+          getUserMedia: async () => {
+            getUserMediaCalls++
+            return { getTracks: () => [{ stop: () => { trackStops++ } }] }
+          }
+        }
+      },
+      configurable: true
+    })
+    Object.defineProperty(globalThis, 'AudioContext', {
+      value: class MockAudioContext {
+        sampleRate = 48000
+        state = 'running'
+        createMediaStreamSource () { return { connect: () => {}, disconnect: () => {} } }
+        createAnalyser () {
+          return {
+            fftSize: 256,
+            frequencyBinCount: 128,
+            getByteFrequencyData: (arr: Uint8Array) => { arr.fill(0) },
+            disconnect: () => {}
+          }
+        }
+        async close () { ctxCloses++ }
+      },
+      configurable: true
+    })
+
+    try {
+      const runner = createAmbientOutputRunner({ config })
+      // setAudioEnabled(false) when already inactive is a clean no-op
+      const noopOff = await runner.setAudioEnabled(false)
+      assert.equal(noopOff.ok, true)
+      assert.equal(getUserMediaCalls, 0)
+
+      const firstOn = await runner.setAudioEnabled(true, { sensitivity: 1 })
+      assert.equal(firstOn.ok, true)
+      assert.equal(getUserMediaCalls, 1)
+
+      const secondOn = await runner.setAudioEnabled(true, { sensitivity: 1.5 })
+      assert.equal(secondOn.ok, true)
+      assert.equal(getUserMediaCalls, 1)
+      assert.equal(trackStops, 0)
+      assert.equal(ctxCloses, 0)
+
+      await runner.setAudioEnabled(false)
+      assert.equal(trackStops, 1)
+      assert.equal(ctxCloses, 1)
+    } finally {
+      if (origAudioCtx !== undefined) {
+        Object.defineProperty(globalThis, 'AudioContext', origAudioCtx)
+      } else {
+        Reflect.deleteProperty(globalThis, 'AudioContext')
+      }
+    }
   })
 })

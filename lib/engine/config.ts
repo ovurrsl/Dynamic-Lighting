@@ -21,10 +21,10 @@ import {
 } from '#lib/engine/layout'
 import { COLOR_ORDERS, DEFAULT_COLOR_ORDER, parseOverrideIndex, type ColorOrder } from '#lib/engine/order'
 import { SAMPLE_MODES, type SampleMode } from '#lib/engine/sample'
-import type { SmoothingMode } from '#lib/engine/smooth'
-import type { LedRect } from '#lib/engine/types'
+import { SMOOTHING_COLOR_SPACES, type SmoothingColorSpace, type SmoothingMode } from '#lib/engine/smooth'
+import type { CropRect, LedRect } from '#lib/engine/types'
 
-export { ADJUSTMENT_DEFAULTS }
+export { ADJUSTMENT_DEFAULTS, SMOOTHING_COLOR_SPACES }
 export const SMOOTHING_MODES: readonly SmoothingMode[] = Object.freeze(['linear', 'decay', 'asymmetric'])
 
 /**
@@ -60,6 +60,7 @@ export interface SmoothingConfig {
   settlingMs?: number
   decay?: number
   dither?: boolean
+  colorSpace?: SmoothingColorSpace
 }
 
 export interface BorderConfig {
@@ -88,6 +89,7 @@ export interface EngineConfig {
   smoothing?: SmoothingConfig
   border?: BorderConfig
   adjustment?: AdjustmentConfig
+  crop?: CropRect
 }
 
 /** The reference rig: the 108-LED frame on the 27" panel. Colour order is logical rgb; the firmware NEO_GRB flag matches the WS2812B. */
@@ -279,7 +281,26 @@ function readSmoothing (value: unknown): SmoothingConfig {
   if (decay !== undefined) out.decay = decay
   const dither = optional(raw.dither, 'smoothing.dither', boolean)
   if (dither !== undefined) out.dither = dither
+  const colorSpace = optional(raw.colorSpace, 'smoothing.colorSpace', (v, p) => enumValue(v, p, SMOOTHING_COLOR_SPACES))
+  if (colorSpace !== undefined) out.colorSpace = colorSpace
   return out
+}
+
+const MIN_CROP_SPAN = 0.01
+
+function readCrop (value: unknown): CropRect {
+  const raw = object(value, 'config.crop')
+  const xMin = boundedNumber(raw.xMin, 'crop.xMin', 0, 1)
+  const xMax = boundedNumber(raw.xMax, 'crop.xMax', 0, 1)
+  const yMin = boundedNumber(raw.yMin, 'crop.yMin', 0, 1)
+  const yMax = boundedNumber(raw.yMax, 'crop.yMax', 0, 1)
+  if (xMax - xMin < MIN_CROP_SPAN) {
+    throw new ConfigError('crop.xMax', `must be at least ${MIN_CROP_SPAN} above crop.xMin`)
+  }
+  if (yMax - yMin < MIN_CROP_SPAN) {
+    throw new ConfigError('crop.yMax', `must be at least ${MIN_CROP_SPAN} above crop.yMin`)
+  }
+  return { xMin, xMax, yMin, yMax }
 }
 
 function readBorder (value: unknown): BorderConfig {
@@ -372,6 +393,9 @@ export function parseEngineConfig (value: unknown): EngineConfig {
   }
   if (raw.adjustment !== undefined) {
     config.adjustment = readAdjustment(raw.adjustment)
+  }
+  if (raw.crop !== undefined) {
+    config.crop = readCrop(raw.crop)
   }
 
   // The generators own their rules; ask them. A layout that cannot be built is

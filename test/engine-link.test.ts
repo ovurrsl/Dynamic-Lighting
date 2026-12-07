@@ -293,6 +293,98 @@ test('the loopback sink can simulate link latency with an injected wait', async 
   assert.equal(writer.stats().written, 1)
 })
 
+test('sendUrgent bypasses the wire-time pacer without incrementing paced', async () => {
+  let t = 1_000
+  const calls: Uint8Array[] = []
+  const writer = createSerialWriter({
+    write (bytes) {
+      calls.push(bytes.slice())
+      return Promise.resolve()
+    }
+  }, { baudRate: 921600, minIntervalMs: REFERENCE_STRIP_SHOW_MS, now: () => t })
+
+  const liveFrame = new Uint8Array(657).fill(0xaa)
+  const blackout = new Uint8Array(657).fill(0x00)
+  assert.equal(writer.send(liveFrame), true)
+  await settle()
+
+  // Immediately after liveFrame (< 7.13 ms wire time), send() is paced,
+  // while sendUrgent() bypasses the pacer and writes blackout.
+  t += 1
+  assert.equal(writer.send(liveFrame), false)
+  assert.equal(writer.stats().paced, 1)
+
+  const ok = await writer.sendUrgent(blackout)
+  assert.equal(ok, true)
+  assert.equal(calls.length, 2)
+  assert.deepEqual(calls[1], blackout)
+  assert.equal(writer.stats().paced, 1)
+  assert.equal(writer.stats().written, 2)
+  assert.equal(writer.stats().bytes, 657 * 2)
+
+  // sendUrgent also updated nextAllowed, so a regular send right after is still paced.
+  t += 1
+  assert.equal(writer.send(liveFrame), false)
+  assert.equal(writer.stats().paced, 2)
+})
+
+test('sendUrgent waits for an in-flight write, returns false on sink failure, and keeps writer usable', async () => {
+  let t = 0
+  const sink = slowSink()
+  const seenErrors: unknown[] = []
+  const writer = createSerialWriter(sink, {
+    baudRate: 921600,
+    minIntervalMs: REFERENCE_STRIP_SHOW_MS,
+    now: () => t,
+    onError: (err) => seenErrors.push(err)
+  })
+
+  const frame1 = new Uint8Array([1, 2, 3])
+  const urgent = new Uint8Array([0, 0, 0])
+  assert.equal(writer.send(frame1), true)
+  assert.equal(sink.calls.length, 1)
+
+  let urgentDone = false
+  const urgentPromise = writer.sendUrgent(urgent).then((res) => {
+    urgentDone = true
+    return res
+  })
+  // Mutating caller's buffer after calling sendUrgent must not corrupt the queued urgent frame.
+  urgent.fill(0xff)
+  await settle()
+  assert.equal(urgentDone, false, 'sendUrgent waits for in-flight write')
+  assert.equal(sink.calls.length, 1)
+
+  ;(sink.pending[0] as Deferred).resolve()
+  await settle()
+  assert.equal(sink.calls.length, 2)
+  assert.deepEqual(Array.from(sink.calls[1] as Uint8Array), [0, 0, 0])
+
+  ;(sink.pending[1] as Deferred).resolve()
+  assert.equal(await urgentPromise, true)
+  assert.equal(writer.stats().written, 2)
+  assert.equal(writer.stats().inFlight, false)
+
+  // Sink rejection resolves false, calls onError, increments errors, and leaves writer healthy.
+  t += 100
+  const failPromise = writer.sendUrgent(new Uint8Array([9, 9]))
+  await settle()
+  ;(sink.pending[2] as Deferred).reject(new Error('usb disconnected'))
+  assert.equal(await failPromise, false)
+  assert.equal(seenErrors.length, 1)
+  assert.equal(writer.stats().errors, 1)
+  assert.equal(writer.stats().inFlight, false)
+
+  // Synchronous throw in sink is also caught and returns false.
+  const throwing = createSerialWriter({
+    write () { throw new Error('sync closed') }
+  }, { onError: (err) => seenErrors.push(err) })
+  assert.equal(await throwing.sendUrgent(new Uint8Array([7])), false)
+  assert.equal(throwing.stats().errors, 1)
+  assert.equal(throwing.stats().inFlight, false)
+  assert.equal(seenErrors.length, 2)
+})
+
 // ---------------------------------------------------------------------------
 // RGBA decode
 // ---------------------------------------------------------------------------

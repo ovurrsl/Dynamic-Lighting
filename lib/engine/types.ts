@@ -37,6 +37,18 @@ export interface LedRect {
 }
 
 /**
+ * Active sampling sub-rectangle in normalised screen coordinates `[0, 1]`,
+ * `xMin < xMax` and `yMin < yMax`. Used to crop ultrawide or multi-window
+ * captures before border insets and per-LED sampling.
+ */
+export interface CropRect {
+  xMin: number
+  xMax: number
+  yMin: number
+  yMax: number
+}
+
+/**
  * A captured frame after downscale and sRGB decode: `width * height * 3` linear
  * floats, row-major, top row first. This is what the capture stage produces and
  * what sampling consumes; nothing above this point sees screen pixels.

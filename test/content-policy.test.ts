@@ -2,15 +2,17 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
+import { createBrowserCapturePipeline } from '#lib/browser-capture'
 import { probeWebNnNpu } from '#lib/content-onnx'
 import {
   CONTENT_POLICY_PRESETS,
   applyContentPolicy,
+  formatInferenceBackendLabel,
   recommendedWorkerConcurrency,
   resolveEffectiveContentKind,
   selectInferenceOrder
 } from '#lib/content-policy'
-import { DEFAULT_ENGINE_CONFIG } from '#lib/engine/config'
+import { DEFAULT_ENGINE_CONFIG, parseEngineConfig } from '#lib/engine/config'
 
 test('selectInferenceOrder puts WebNN NPU before WASM and keeps WebGPU opt-in only', () => {
   assert.deepEqual(selectInferenceOrder(), ['webnn-npu', 'wasm'])
@@ -42,6 +44,10 @@ test('applyContentPolicy tunes smoothing, border, and saturation without mutatin
     assert.equal(tuned.adjustment?.saturationGain, preset.saturationGain)
     assert.equal(tuned.adjustment?.backlightThreshold, preset.backlightThreshold)
     assert.equal(tuned.adjustment?.backlightColored, preset.backlightColored)
+
+    const parsed = parseEngineConfig(tuned)
+    const pipeline = createBrowserCapturePipeline(parsed, () => 0)
+    assert.equal(pipeline.leds, 108)
   }
 })
 
@@ -77,4 +83,11 @@ test('classifier and ONNX loader never upload frames over the network', () => {
   const workerSrc = readFileSync(new URL('../lib/content-class-worker.ts', import.meta.url), 'utf8')
   assert.doesNotMatch(onnxSrc, /\b(?:POST|PUT)\b|sendBeacon|WebSocket/)
   assert.doesNotMatch(workerSrc, /fetch\(|sendBeacon|WebSocket/i)
+})
+
+test('formatInferenceBackendLabel maps heuristic to sezgisel and keeps NPU/WASM tokens exact', () => {
+  assert.equal(formatInferenceBackendLabel('heuristic'), 'sezgisel')
+  assert.equal(formatInferenceBackendLabel('webnn-npu'), 'webnn-npu')
+  assert.equal(formatInferenceBackendLabel('wasm'), 'wasm')
+  assert.equal(formatInferenceBackendLabel('webgpu'), 'webgpu')
 })

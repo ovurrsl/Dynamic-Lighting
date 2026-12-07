@@ -5,7 +5,13 @@
  * engine payload, kept in localStorage so it survives a reload on this
  * machine and never leaves it. Storage can throw (private windows, blocked
  * site data); callers surface that as a save error.
+ *
+ * Kept intentionally Zod-free so root-layout consumers (`WebMcpTools.tsx`) do
+ * not pull `zod` into the synchronous initial bundle. Schema validation and
+ * JSON import/export live in `lib/local-presets-io.ts`.
  */
+
+export const PRESET_SCHEMA_VERSION = 2
 
 export interface LocalPreset {
   id: string
@@ -15,13 +21,28 @@ export interface LocalPreset {
 }
 
 const STORAGE_KEY = 'ambiflux.presets'
-const MAX_PRESETS = 50
+export const MAX_PRESETS = 50
 
 function storage (): Storage {
   if (typeof localStorage === 'undefined') {
     throw new Error('Bu tarayıcı profilleri saklayamıyor.')
   }
   return localStorage
+}
+
+export function toPresetSlug (name: string): string {
+  const map: Record<string, string> = {
+    ç: 'c', ğ: 'g', ı: 'i', ö: 'o', ş: 's', ü: 'u',
+    Ç: 'c', Ğ: 'g', İ: 'i', Ö: 'o', Ş: 's', Ü: 'u'
+  }
+  const slug = name
+    .trim()
+    .replace(/[çğıöşüÇĞİÖŞÜ]/g, (ch) => map[ch] ?? ch)
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64)
+  return slug.length > 0 ? slug : 'profil'
 }
 
 export function readLocalPresets (): LocalPreset[] {
@@ -35,6 +56,15 @@ export function readLocalPresets (): LocalPreset[] {
     if (error instanceof SyntaxError) return []
     throw error
   }
+}
+
+export function writeLocalPresets (presets: readonly LocalPreset[]): LocalPreset[] {
+  if (presets.length > MAX_PRESETS) {
+    throw new Error(`En fazla ${MAX_PRESETS} profil saklanabilir.`)
+  }
+  const copy = presets.map((preset) => ({ ...preset }))
+  storage().setItem(STORAGE_KEY, JSON.stringify(copy))
+  return copy
 }
 
 export function upsertLocalPreset (input: { id: string, name: string, payload: Record<string, unknown> }): LocalPreset[] {

@@ -3,6 +3,7 @@
 import { Button, Chip, Label, Surface, Switch, Typography } from '@heroui/react'
 
 import type { DeviceStatusSnapshot } from '#components/DeviceCard'
+import { ThemeSelector } from '#components/ThemeSelector'
 import type { BrowserCapabilities } from '#lib/capabilities'
 import type { ColorControlMode } from '#lib/extension/messages'
 import type { DirectSerialSnapshot } from '#lib/web-serial'
@@ -183,14 +184,17 @@ export function PanelHero ({
           </div>
 
           <div className="flex w-full flex-col items-start gap-3 lg:w-auto lg:items-end">
-            <StatusBadge
-              activeMode={activeMode}
-              browserCaptureFps={browserCaptureFps}
-              browserCaptureRunning={browserCaptureRunning}
-              deviceStatus={deviceStatus}
-              directSerial={directSerial}
-              isEnabled={isEnabled}
-            />
+            <div className="flex flex-wrap items-center gap-3">
+              <StatusBadge
+                activeMode={activeMode}
+                browserCaptureFps={browserCaptureFps}
+                browserCaptureRunning={browserCaptureRunning}
+                deviceStatus={deviceStatus}
+                directSerial={directSerial}
+                isEnabled={isEnabled}
+              />
+              <ThemeSelector />
+            </div>
             <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center lg:justify-end">
               <Switch aria-label="Aydınlatma" className="min-h-11" isSelected={isEnabled} size="md" onChange={onTogglePower}>
                 <Switch.Control>

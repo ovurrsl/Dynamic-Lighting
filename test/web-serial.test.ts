@@ -108,4 +108,49 @@ describe('web-serial helper', () => {
     await link.disconnect()
     assert.equal(link.snapshot().connected, false)
   })
+
+  it('sendUrgentFrame bypasses wire-time pacing and returns false when disconnected', async () => {
+    const written: Uint8Array[] = []
+    const mockPort = {
+      getInfo: () => ({ usbVendorId: 0x303a, usbProductId: 0x1001 }),
+      open: async () => {},
+      setSignals: async () => {},
+      close: async () => {},
+      addEventListener: () => {},
+      writable: {
+        getWriter: () => ({
+          write: async (bytes: Uint8Array) => { written.push(bytes.slice()) },
+          close: async () => {},
+          releaseLock: () => {}
+        })
+      }
+    }
+
+    Object.defineProperty(globalThis, 'navigator', {
+      value: {
+        serial: {
+          getPorts: async () => [mockPort],
+          requestPort: async () => mockPort
+        }
+      },
+      configurable: true
+    })
+
+    const link = createDirectSerialLink()
+    const blackout = buildSolidAfxFrame(DEFAULT_ENGINE_CONFIG, [0, 0, 0])
+    assert.equal(await link.sendUrgentFrame(blackout), false)
+
+    assert.equal(await link.connect(true), true)
+    const green = buildSolidAfxFrame(DEFAULT_ENGINE_CONFIG, [0, 1, 0])
+    assert.equal(link.sendFrame(green), true)
+    // Immediate second normal sendFrame is dropped by the wire-time pacer (~7.1 ms for 108 LEDs).
+    assert.equal(link.sendFrame(green), false)
+    // sendUrgentFrame bypasses pacing and writes immediately after the in-flight frame.
+    assert.equal(await link.sendUrgentFrame(blackout), true)
+    assert.equal(written.length, 2)
+    assert.deepEqual(written[1], blackout)
+
+    await link.disconnect()
+    assert.equal(await link.sendUrgentFrame(blackout), false)
+  })
 })

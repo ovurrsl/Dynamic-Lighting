@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { LedRect } from '#lib/engine/types'
 import { parsePreviewColor } from '#lib/preview'
 import { choosePreviewTier, type PreviewTier } from '#lib/preview-tier'
+import { createVisibilityLoop } from '#lib/preview-visibility'
 
 /** Structural WebGPU types. This TypeScript DOM lib does not ship them. */
 interface GpuDevice {
@@ -114,6 +115,7 @@ export function LedColorPreview ({
     let cancelled = false
 
     const paint = (): void => {
+      if (typeof document !== 'undefined' && document.hidden) return
       const cells = cellsFrom(canvas, rects, colorAtRef.current)
       if (renderTier === 'webgpu' && deviceRef.current !== null) {
         try {
@@ -138,11 +140,23 @@ export function LedColorPreview ({
       drawCanvas2D(canvas, cells)
     }
 
-    paint()
-    const timer = window.setInterval(paint, 100)
+    const loop = createVisibilityLoop({
+      intervalMs: 100,
+      isHidden: () => typeof document !== 'undefined' && document.hidden === true,
+      onTick: paint,
+      subscribeVisibility: (onChange) => {
+        if (typeof document === 'undefined') return () => {}
+        document.addEventListener('visibilitychange', onChange)
+        return () => document.removeEventListener('visibilitychange', onChange)
+      },
+      setTimer: (fn, ms) => window.setInterval(fn, ms),
+      clearTimer: (handle) => window.clearInterval(handle as ReturnType<typeof setInterval>)
+    })
+
+    loop.start()
     return () => {
       cancelled = true
-      window.clearInterval(timer)
+      loop.stop()
     }
   }, [rects, renderTier, tierReady])
 

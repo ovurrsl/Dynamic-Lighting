@@ -34,7 +34,7 @@ export const CONTENT_POLICY_PRESETS: Record<ContentKind, ContentPolicyPreset> = 
   },
   film: {
     targetOutputHz: 60,
-    smoothing: { mode: 'decay', settlingMs: 180, decay: 0.92 },
+    smoothing: { mode: 'decay', settlingMs: 180, decay: 2 },
     saturationGain: 1.0,
     backlightThreshold: 0.03,
     backlightColored: true,
@@ -120,4 +120,12 @@ export function recommendedWorkerConcurrency (hardwareConcurrency?: number): num
     return 1
   }
   return 2
+}
+
+/**
+ * Formats the active inference backend for the Turkish diagnostic readout line
+ * (`webnn-npu` / `wasm` / `webgpu` / `sezgisel`).
+ */
+export function formatInferenceBackendLabel (backend: InferenceBackend): string {
+  return backend === 'heuristic' ? 'sezgisel' : backend
 }

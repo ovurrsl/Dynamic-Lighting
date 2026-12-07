@@ -23,7 +23,11 @@ import type { CaptureTelemetry } from '#lib/browser-capture'
 import type { BrowserCapabilities } from '#lib/capabilities'
 import { clearStoredConfig, loadStoredConfig, storeConfig } from '#lib/config-store'
 import type { ContentKind } from '#lib/content-class'
-import type { AdaptiveMode, InferenceBackend } from '#lib/content-policy'
+import {
+  formatInferenceBackendLabel,
+  type AdaptiveMode,
+  type InferenceBackend
+} from '#lib/content-policy'
 import type { SerialWriterStats } from '#lib/engine/serial'
 import { TEMPERATURE_MAX, TEMPERATURE_MIN } from '#lib/engine/adjust'
 import { BORDER_DEFAULTS, BORDER_MODES, type BorderMode } from '#lib/engine/border'
@@ -40,6 +44,7 @@ import {
   type LayoutConfig,
   type SmoothingConfig
 } from '#lib/engine/config'
+import type { EffectKind } from '#lib/engine/effects'
 import {
   CORNERS,
   LAYOUT_DEFAULTS,
@@ -51,7 +56,7 @@ import {
 import { COLOR_ORDERS, deriveColorOrder, type ColorOrder, type SeenChannel } from '#lib/engine/order'
 import { SAMPLE_MODES, type SampleMode } from '#lib/engine/sample'
 import type { SmoothingMode } from '#lib/engine/smooth'
-import type { LedRect } from '#lib/engine/types'
+import type { CropRect, LedRect } from '#lib/engine/types'
 import type { ColorControlMode } from '#lib/extension/messages'
 import { fetchConfig, saveConfig } from '#lib/extension-client'
 import { frameAspect, wireOrderColor } from '#lib/preview'
@@ -209,6 +214,21 @@ function Fraction ({
 }
 
 export type ScreenPreviewMode = 'inset' | 'overlay' | 'glow' | 'off'
+export type AmbientEffectOption = 'off' | EffectKind
+export type SignalLossMode = 'off' | 'dim'
+
+const EFFECT_LABELS: Record<AmbientEffectOption, string> = {
+  off: 'Kapalı',
+  breathing: 'Nefes',
+  'warm-white': 'Sıcak beyaz',
+  rainbow: 'Gökkuşağı',
+  fireplace: 'Şömine'
+}
+
+const SIGNAL_LOSS_LABELS: Record<SignalLossMode, string> = {
+  off: 'Kapat',
+  dim: 'Loş arka plan rengi'
+}
 
 const SCREEN_VIEW_LABELS: Record<ScreenPreviewMode, string> = {
   inset: 'İç ekran (LED çerçeve)',
@@ -263,10 +283,32 @@ export interface MonitorPreviewProps {
   adaptiveMode: AdaptiveMode
   activeContentKind: ContentKind | null
   inferenceBackend: InferenceBackend
+  inferenceLatencyMs: number | null
   npuAvailable: boolean | null
   allowWebGpuInfer: boolean
   onAdaptiveModeChange: (mode: AdaptiveMode) => void
   onAllowWebGpuInferChange: (allow: boolean) => void
+  ambientEffect: AmbientEffectOption
+  effectSpeed: number
+  effectTemperature: number
+  onAmbientEffectChange: (effect: AmbientEffectOption) => void
+  onEffectSpeedChange: (speed: number) => void
+  onEffectTemperatureChange: (temperature: number) => void
+  audioReactiveEnabled: boolean
+  audioCaptureSupported: boolean
+  onAudioReactiveChange: (enabled: boolean) => void
+  signalLossMode: SignalLossMode
+  signalTimeoutMs: number
+  onSignalLossModeChange: (mode: SignalLossMode) => void
+  onSignalTimeoutMsChange: (ms: number) => void
+  gpuCaptureEnabled: boolean
+  onGpuCaptureEnabledChange: (enabled: boolean) => void
+  subtitleMaskEnabled: boolean
+  smartLetterboxEnabled: boolean
+  flashGuardEnabled: boolean
+  onSubtitleMaskChange: (enabled: boolean) => void
+  onSmartLetterboxChange: (enabled: boolean) => void
+  onFlashGuardChange: (enabled: boolean) => void
   telemetry: CaptureTelemetry | null
   serialStats: SerialWriterStats | null
   repickHint: string | null
@@ -428,6 +470,16 @@ export function LayoutCard ({
       ...current,
       adjustment: { ...current.adjustment, ...partial }
     }))
+  }, [patchDraft])
+
+  const patchCrop = useCallback((partial: Partial<CropRect>) => {
+    patchDraft((current) => {
+      const base: CropRect = current.crop ?? { xMin: 0, xMax: 1, yMin: 0, yMax: 1 }
+      return {
+        ...current,
+        crop: { ...base, ...partial }
+      }
+    })
   }, [patchDraft])
 
   const apply = useCallback(() => {
@@ -790,6 +842,110 @@ export function LayoutCard ({
               </Select>
             </div>
 
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Select
+                value={preview.ambientEffect}
+                variant="secondary"
+                onChange={(value) => {
+                  if (value !== null) preview.onAmbientEffectChange(value as AmbientEffectOption)
+                }}
+              >
+                <Label>Ortam efekti</Label>
+                <Select.Trigger className="min-h-11">
+                  <Select.Value />
+                  <Select.Indicator />
+                </Select.Trigger>
+                <Select.Popover>
+                  <ListBox>
+                    {(['off', 'breathing', 'warm-white', 'rainbow', 'fireplace'] as const).map((effect) => (
+                      <ListBox.Item id={effect} key={effect} textValue={EFFECT_LABELS[effect]}>
+                        {EFFECT_LABELS[effect]}
+                        <ListBox.ItemIndicator />
+                      </ListBox.Item>
+                    ))}
+                  </ListBox>
+                </Select.Popover>
+              </Select>
+
+              <Select
+                value={preview.signalLossMode}
+                variant="secondary"
+                onChange={(value) => {
+                  if (value !== null) preview.onSignalLossModeChange(value as SignalLossMode)
+                }}
+              >
+                <Label>Sinyal kesilince</Label>
+                <Select.Trigger className="min-h-11">
+                  <Select.Value />
+                  <Select.Indicator />
+                </Select.Trigger>
+                <Select.Popover>
+                  <ListBox>
+                    {(['off', 'dim'] as const).map((mode) => (
+                      <ListBox.Item id={mode} key={mode} textValue={SIGNAL_LOSS_LABELS[mode]}>
+                        {SIGNAL_LOSS_LABELS[mode]}
+                        <ListBox.ItemIndicator />
+                      </ListBox.Item>
+                    ))}
+                  </ListBox>
+                </Select.Popover>
+              </Select>
+            </div>
+
+            {(preview.ambientEffect !== 'off' || preview.signalLossMode === 'dim') && (
+              <div className="grid gap-3 sm:grid-cols-2">
+                {preview.ambientEffect !== 'off' && (
+                  <Slider
+                    maxValue={3}
+                    minValue={0.2}
+                    step={0.1}
+                    value={preview.effectSpeed}
+                    onChange={(value) => preview.onEffectSpeedChange(value as number)}
+                  >
+                    <Label>Efekt hızı</Label>
+                    <Slider.Output>{`${preview.effectSpeed.toFixed(1)}×`}</Slider.Output>
+                    <Slider.Track>
+                      <Slider.Fill />
+                      <Slider.Thumb />
+                    </Slider.Track>
+                  </Slider>
+                )}
+                {preview.ambientEffect === 'warm-white' && (
+                  <Slider
+                    maxValue={6500}
+                    minValue={2000}
+                    step={100}
+                    value={preview.effectTemperature}
+                    onChange={(value) => preview.onEffectTemperatureChange(value as number)}
+                  >
+                    <Label>Sıcak beyaz sıcaklığı</Label>
+                    <Slider.Output>{`${preview.effectTemperature} K`}</Slider.Output>
+                    <Slider.Track>
+                      <Slider.Fill />
+                      <Slider.Thumb />
+                    </Slider.Track>
+                  </Slider>
+                )}
+                {preview.signalLossMode === 'dim' && (
+                  <NumberField
+                    maxValue={30000}
+                    minValue={500}
+                    step={500}
+                    value={preview.signalTimeoutMs}
+                    variant="secondary"
+                    onChange={(ms) => { if (Number.isFinite(ms)) preview.onSignalTimeoutMsChange(ms) }}
+                  >
+                    <Label>Sinyal zaman aşımı (ms)</Label>
+                    <NumberField.Group>
+                      <NumberField.DecrementButton />
+                      <NumberField.Input className="w-20" />
+                      <NumberField.IncrementButton />
+                    </NumberField.Group>
+                  </NumberField>
+                )}
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-3">
               <Switch
                 aria-label="Kablo sırası (LED 0)"
@@ -803,6 +959,37 @@ export function LayoutCard ({
                 </Switch.Control>
                 <Switch.Content>
                   <Label>Kablo sırası (LED 0)</Label>
+                </Switch.Content>
+              </Switch>
+
+              <Switch
+                aria-label="Ses tepkisi"
+                className="min-h-11"
+                isDisabled={!preview.audioCaptureSupported && !preview.audioReactiveEnabled}
+                isSelected={preview.audioReactiveEnabled}
+                size="md"
+                onChange={preview.onAudioReactiveChange}
+              >
+                <Switch.Control>
+                  <Switch.Thumb />
+                </Switch.Control>
+                <Switch.Content>
+                  <Label>Ses tepkisi</Label>
+                </Switch.Content>
+              </Switch>
+
+              <Switch
+                aria-label="WebGPU yakalama hızlandırma"
+                className="min-h-11"
+                isSelected={preview.gpuCaptureEnabled}
+                size="md"
+                onChange={preview.onGpuCaptureEnabledChange}
+              >
+                <Switch.Control>
+                  <Switch.Thumb />
+                </Switch.Control>
+                <Switch.Content>
+                  <Label>WebGPU yakalama hızlandırma</Label>
                 </Switch.Content>
               </Switch>
 
@@ -833,6 +1020,57 @@ export function LayoutCard ({
                 </Chip>
               )}
             </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <Switch
+                aria-label="Altyazı / HUD maskeleme"
+                className="min-h-11"
+                isSelected={preview.subtitleMaskEnabled}
+                size="md"
+                onChange={preview.onSubtitleMaskChange}
+              >
+                <Switch.Control>
+                  <Switch.Thumb />
+                </Switch.Control>
+                <Switch.Content>
+                  <Label>Altyazı / HUD maskeleme</Label>
+                </Switch.Content>
+              </Switch>
+
+              <Switch
+                aria-label="Akıllı siyah kenar ayrımı"
+                className="min-h-11"
+                isSelected={preview.smartLetterboxEnabled}
+                size="md"
+                onChange={preview.onSmartLetterboxChange}
+              >
+                <Switch.Control>
+                  <Switch.Thumb />
+                </Switch.Control>
+                <Switch.Content>
+                  <Label>Akıllı siyah kenar ayrımı</Label>
+                </Switch.Content>
+              </Switch>
+
+              <Switch
+                aria-label="Flaş / strobe göz koruması"
+                className="min-h-11"
+                isSelected={preview.flashGuardEnabled}
+                size="md"
+                onChange={preview.onFlashGuardChange}
+              >
+                <Switch.Control>
+                  <Switch.Thumb />
+                </Switch.Control>
+                <Switch.Content>
+                  <Label>Flaş / strobe göz koruması</Label>
+                </Switch.Content>
+              </Switch>
+            </div>
+
+            <p className="font-mono text-xs text-muted" data-testid="npu-diagnostic-readout" role="status">
+              {`Çıkarım: ${formatInferenceBackendLabel(preview.inferenceBackend)} · ${preview.inferenceLatencyMs !== null ? `${preview.inferenceLatencyMs.toFixed(1)} ms` : '0.0 ms'} · WebNN NPU: ${preview.npuAvailable === true ? 'hazır' : preview.npuAvailable === false ? 'yok' : 'beklemede'}`}
+            </p>
 
             {preview.adaptiveMode === 'auto' && (
               <p className="text-xs text-muted">
@@ -940,7 +1178,8 @@ export function LayoutCard ({
                   ...(current.sampleMode !== undefined ? { sampleMode: current.sampleMode } : {}),
                   ...(current.smoothing !== undefined ? { smoothing: current.smoothing } : {}),
                   ...(current.border !== undefined ? { border: current.border } : {}),
-                  ...(current.adjustment !== undefined ? { adjustment: current.adjustment } : {})
+                  ...(current.adjustment !== undefined ? { adjustment: current.adjustment } : {}),
+                  ...(current.crop !== undefined ? { crop: current.crop } : {})
                 }
               })
             }}
@@ -1533,6 +1772,108 @@ export function LayoutCard ({
                       <Label>Zamansal dither (16-bit, firmware)</Label>
                     </Switch.Content>
                   </Switch>
+
+                  <Switch
+                    aria-label="Algısal yumuşatma (OKLab/OKLCH)"
+                    className="min-h-11"
+                    isSelected={draft.smoothing?.colorSpace === 'oklab'}
+                    size="md"
+                    onChange={(oklab) => patchSmoothing({ colorSpace: oklab ? 'oklab' : 'linear' })}
+                  >
+                    <Switch.Control>
+                      <Switch.Thumb />
+                    </Switch.Control>
+                    <Switch.Content>
+                      <Label>Algısal yumuşatma (OKLab/OKLCH)</Label>
+                    </Switch.Content>
+                  </Switch>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-4 border-t border-default/30 pt-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-sm font-semibold">Ekran kırpma alanı (Crop)</h4>
+                    <p className="text-xs text-muted">
+                      Ultra-geniş veya pencere içi içerikte örnekleme bölgesini [0, 1] normalize koordinatlarla daraltın.
+                    </p>
+                  </div>
+                  {draft.crop !== undefined && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onPress={() => {
+                        patchDraft((current) => {
+                          const { crop: _removed, ...rest } = current
+                          return rest
+                        })
+                      }}
+                    >
+                      Kırpmayı sıfırla
+                    </Button>
+                  )}
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Slider
+                    maxValue={0.99}
+                    minValue={0}
+                    step={0.01}
+                    value={draft.crop?.xMin ?? 0}
+                    onChange={(value) => patchCrop({ xMin: value as number })}
+                  >
+                    <Label>Sol (xMin)</Label>
+                    <Slider.Output>{`${((draft.crop?.xMin ?? 0) * 100).toFixed(0)}%`}</Slider.Output>
+                    <Slider.Track>
+                      <Slider.Fill />
+                      <Slider.Thumb />
+                    </Slider.Track>
+                  </Slider>
+
+                  <Slider
+                    maxValue={1}
+                    minValue={0.01}
+                    step={0.01}
+                    value={draft.crop?.xMax ?? 1}
+                    onChange={(value) => patchCrop({ xMax: value as number })}
+                  >
+                    <Label>Sağ (xMax)</Label>
+                    <Slider.Output>{`${((draft.crop?.xMax ?? 1) * 100).toFixed(0)}%`}</Slider.Output>
+                    <Slider.Track>
+                      <Slider.Fill />
+                      <Slider.Thumb />
+                    </Slider.Track>
+                  </Slider>
+
+                  <Slider
+                    maxValue={0.99}
+                    minValue={0}
+                    step={0.01}
+                    value={draft.crop?.yMin ?? 0}
+                    onChange={(value) => patchCrop({ yMin: value as number })}
+                  >
+                    <Label>Üst (yMin)</Label>
+                    <Slider.Output>{`${((draft.crop?.yMin ?? 0) * 100).toFixed(0)}%`}</Slider.Output>
+                    <Slider.Track>
+                      <Slider.Fill />
+                      <Slider.Thumb />
+                    </Slider.Track>
+                  </Slider>
+
+                  <Slider
+                    maxValue={1}
+                    minValue={0.01}
+                    step={0.01}
+                    value={draft.crop?.yMax ?? 1}
+                    onChange={(value) => patchCrop({ yMax: value as number })}
+                  >
+                    <Label>Alt (yMax)</Label>
+                    <Slider.Output>{`${((draft.crop?.yMax ?? 1) * 100).toFixed(0)}%`}</Slider.Output>
+                    <Slider.Track>
+                      <Slider.Fill />
+                      <Slider.Thumb />
+                    </Slider.Track>
+                  </Slider>
                 </div>
               </div>
 

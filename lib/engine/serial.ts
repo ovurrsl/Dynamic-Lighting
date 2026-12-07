@@ -99,6 +99,12 @@ export interface SerialWriter {
    * sink failure; see `onError`.
    */
   send (frame: Uint8Array): boolean
+  /**
+   * Awaits any in-flight write, bypasses the wire-time / show() pacer, and
+   * writes `frame` to the sink (used for blackout-on-stop). Resolves `true`
+   * when written or `false` if the sink throws/rejects.
+   */
+  sendUrgent (frame: Uint8Array): Promise<boolean>
   stats (): SerialWriterStats
   /** Resolves once no write is in flight. */
   idle (): Promise<void>
@@ -166,6 +172,43 @@ export function createSerialWriter (sink: SerialSink, options: SerialWriterOptio
         inFlight = null
       })
       return true
+    },
+    async sendUrgent (frame: Uint8Array): Promise<boolean> {
+      const payload = inFlight === null ? frame : frame.slice()
+      while (inFlight !== null) {
+        await inFlight
+      }
+      if (pacing) {
+        const t = now()
+        const wireMs = baudRate > 0 ? serialWireTimeMs(payload.length, baudRate) : 0
+        const gap = wireMs > minIntervalMs ? wireMs : minIntervalMs
+        nextAllowed = t + gap
+      }
+      if (owned.length !== payload.length) owned = new Uint8Array(payload.length)
+      owned.set(payload)
+      const length = payload.length
+      let ok = true
+      let pending: Promise<void>
+      try {
+        pending = sink.write(owned)
+      } catch (error) {
+        pending = Promise.reject(error)
+      }
+      inFlight = pending.then(
+        () => {
+          written++
+          bytes += length
+        },
+        (error: unknown) => {
+          ok = false
+          errors++
+          onError?.(error)
+        }
+      ).finally(() => {
+        inFlight = null
+      })
+      await inFlight
+      return ok
     },
     stats (): SerialWriterStats {
       return { written, dropped, paced, errors, bytes, inFlight: inFlight !== null }

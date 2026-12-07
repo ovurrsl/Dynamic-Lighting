@@ -19,12 +19,14 @@ interface LocalPresetsCardProps {
   presetsError: string | null
   selectedPresetId: string | null
   presetName: string
-  presetBusy: 'save' | 'delete' | null
+  presetBusy: 'save' | 'delete' | 'export' | 'import' | null
   onSelectPreset: (id: string | null) => void
   onPresetNameChange: (name: string) => void
   onApply: () => void
   onDelete: () => void
   onSave: () => void
+  onExport: () => void
+  onImport: () => void
 }
 
 /**
@@ -42,7 +44,9 @@ export function LocalPresetsCard ({
   onPresetNameChange,
   onApply,
   onDelete,
-  onSave
+  onSave,
+  onExport,
+  onImport
 }: LocalPresetsCardProps) {
   return (
     <Card variant="default">
@@ -118,6 +122,27 @@ export function LocalPresetsCard ({
             onPress={onSave}
           >
             Kaydet
+          </Button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 border-t border-border/50 pt-3">
+          <Button
+            isDisabled={presetsLoading || presets.length === 0 || presetBusy !== null}
+            isPending={presetBusy === 'export'}
+            size="sm"
+            variant="secondary"
+            onPress={onExport}
+          >
+            Dışa aktar (JSON)
+          </Button>
+          <Button
+            isDisabled={presetBusy !== null}
+            isPending={presetBusy === 'import'}
+            size="sm"
+            variant="secondary"
+            onPress={onImport}
+          >
+            İçe aktar (JSON)
           </Button>
         </div>
 

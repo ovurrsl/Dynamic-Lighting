@@ -41,6 +41,19 @@ export const LOWEST_SOURCE_PRIORITY = 254
 export const BACKGROUND_PRIORITY = 255
 
 /**
+ * Canonical priority slots shared by the capture pipeline, extension host,
+ * ambient effects, and audio-reactive source. Lower number wins.
+ */
+export const PRIORITY_SLOTS = Object.freeze({
+  OFF: 50,
+  SOLID: 100,
+  EFFECT: 110,
+  AUDIO: 120,
+  CAPTURE: 150,
+  BACKGROUND: BACKGROUND_PRIORITY
+})
+
+/**
  * How long each of Hyperion's streaming sources may go silent before it stands
  * down (CaptureCont.cpp:19-21, applied at :59, :65, :71). Exported so the
  * capture stages register with the same figures rather than each inventing one.

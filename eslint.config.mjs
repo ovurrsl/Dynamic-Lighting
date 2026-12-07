@@ -6,6 +6,8 @@ export default tseslint.config(
     ignores: [
       '.next/**',
       'extension/dist/**',
+      'playwright-report/**',
+      'test-results/**',
       'node_modules/**',
       'coverage/**',
       '.heroui-docs/**',
@@ -28,6 +30,45 @@ export default tseslint.config(
         Buffer: 'readonly',
         structuredClone: 'readonly'
       }
+    }
+  },
+  {
+    files: ['lib/engine/**/*.ts'],
+    rules: {
+      'no-restricted-globals': [
+        'error',
+        'window',
+        'document',
+        'chrome',
+        'navigator',
+        'localStorage',
+        'AudioContext',
+        'OffscreenCanvas',
+        'HTMLVideoElement',
+        'HTMLCanvasElement',
+        'fetch'
+      ],
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            'react',
+            'react-dom',
+            'next',
+            '#lib/browser-capture',
+            '#lib/web-serial',
+            '#lib/audio-capture',
+            '#lib/capture-gpu',
+            '#lib/firmware-flasher'
+          ],
+          patterns: [
+            'react/*',
+            'react-dom/*',
+            'next/*',
+            '#components/*'
+          ]
+        }
+      ]
     }
   },
   {

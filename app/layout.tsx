@@ -10,6 +10,7 @@ import {
   SITE_TITLE,
   SITE_URL
 } from '#data/site'
+import { THEME_INIT_SCRIPT } from '#lib/theme'
 
 import './styles.css'
 
@@ -51,7 +52,13 @@ export default async function RootLayout ({ children }: { children: React.ReactN
   const nonce = (await headers()).get('x-nonce') ?? undefined
 
   return (
-    <html lang="tr" className="dark" data-theme="dark">
+    <html lang="tr" className="dark" data-theme="dark" suppressHydrationWarning>
+      <head>
+        <script
+          dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }}
+          nonce={nonce}
+        />
+      </head>
       <body className="bg-background text-foreground">
         <script
           dangerouslySetInnerHTML={{ __html: HOMEPAGE_JSON_LD }}

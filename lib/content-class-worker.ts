@@ -1,4 +1,9 @@
-import { heuristicModel, type ContentKind } from '#lib/content-class'
+import {
+  analyzeScene,
+  heuristicModel,
+  type ContentAnalysis,
+  type SceneSignals
+} from '#lib/content-class'
 import type { InferenceBackend } from '#lib/content-policy'
 
 /**
@@ -12,11 +17,25 @@ const scope = globalThis as unknown as {
   postMessage: (message: unknown) => void
 }
 
-let classify: (rgba: Uint8ClampedArray, width: number, height: number) => Promise<ContentKind> =
-  heuristicModel().classify.bind(heuristicModel())
+const defaultHeuristic = heuristicModel()
+let analyzeFn: (
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+  prevLuma?: number
+) => Promise<ContentAnalysis> = async (rgba, width, height, prevLuma) =>
+  analyzeScene(rgba, width, height, prevLuma)
+
 let backend: InferenceBackend = 'heuristic'
 let npuAvailable = false
+let lastLuma: number | undefined
 let initSeq = 0
+
+function nowMs (): number {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now()
+}
 
 scope.onmessage = (event: MessageEvent) => {
   const data = event.data as {
@@ -31,10 +50,17 @@ scope.onmessage = (event: MessageEvent) => {
     const seq = ++initSeq
     const allowWebGpu = data.allowWebGpu === true
     const isTesla = data.isTesla === true
+    const t0 = nowMs()
     void (async () => {
       let nextNpu = false
       let nextBackend: InferenceBackend = 'heuristic'
-      let nextClassify = heuristicModel().classify.bind(heuristicModel())
+      let nextAnalyze = async (
+        rgba: Uint8ClampedArray,
+        width: number,
+        height: number,
+        prevLuma?: number
+      ): Promise<ContentAnalysis> => analyzeScene(rgba, width, height, prevLuma)
+
       try {
         const mod = await import('./content-onnx')
         if (!isTesla) {
@@ -45,24 +71,55 @@ scope.onmessage = (event: MessageEvent) => {
           isTesla
         })
         if (model !== null) {
-          nextClassify = (rgba, width, height) => model.classify(rgba, width, height)
           nextBackend = model.backend
+          nextAnalyze = async (rgba, width, height, prevLuma) => {
+            if (model.analyze !== undefined) {
+              return model.analyze(rgba, width, height, prevLuma)
+            }
+            const tStart = nowMs()
+            const kind = await model.classify(rgba, width, height)
+            const fallback = analyzeScene(rgba, width, height, prevLuma)
+            return {
+              kind,
+              signals: fallback.signals,
+              latencyMs: Math.max(0, nowMs() - tStart),
+              meanLuma: fallback.meanLuma
+            }
+          }
+        } else {
+          nextAnalyze = async (rgba, width, height, prevLuma) =>
+            defaultHeuristic.analyze !== undefined
+              ? defaultHeuristic.analyze(rgba, width, height, prevLuma)
+              : analyzeScene(rgba, width, height, prevLuma)
         }
       } catch {
         nextBackend = 'heuristic'
       }
       if (seq !== initSeq) return
-      classify = nextClassify
+      analyzeFn = nextAnalyze
       backend = nextBackend
       npuAvailable = nextNpu
-      scope.postMessage({ type: 'ready', backend, npuAvailable })
+      lastLuma = undefined
+      const latencyMs = Math.max(0, nowMs() - t0)
+      scope.postMessage({ type: 'ready', backend, npuAvailable, latencyMs })
     })()
     return
   }
   if (data.type === 'frame' && data.rgba !== undefined && data.width !== undefined && data.height !== undefined) {
     const rgba = new Uint8ClampedArray(data.rgba)
-    void classify(rgba, data.width, data.height).then((kind) => {
-      scope.postMessage({ type: 'class', kind, backend, npuAvailable })
+    void analyzeFn(rgba, data.width, data.height, lastLuma).then((analysis) => {
+      if (analysis.meanLuma !== undefined) {
+        lastLuma = analysis.meanLuma
+      }
+      const signals: SceneSignals = analysis.signals
+      scope.postMessage({
+        type: 'class',
+        kind: analysis.kind,
+        signals,
+        backend,
+        npuAvailable,
+        latencyMs: analysis.latencyMs
+      })
     })
   }
 }

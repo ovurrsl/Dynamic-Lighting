@@ -1,3 +1,5 @@
+import { APP_VERSION } from '#data/version'
+
 /**
  * The update manifest, checked in rather than stored in the database.
  *
@@ -27,17 +29,17 @@ export type ChannelName = (typeof CHANNELS)[number]
 export const manifest: Partial<Record<ChannelName, ChannelInfo>> = {
   stable: {
     engine: {
-      version: '0.0.0',
+      version: APP_VERSION,
       url: null,
       sha256: null,
-      notes: 'No engine build published yet.'
+      notes: 'Henüz hazır motor paketi yayınlanmadı; tarayıcı motoru doğrudan çalışır.'
     },
     firmware: {
-      version: '0.0.0',
+      version: APP_VERSION,
       board: 'arduino_nano_esp32',
       url: null,
       sha256: null,
-      notes: 'No firmware build published yet.'
+      notes: 'Henüz hazır firmware ikili dosyası yayınlanmadı; yerel .bin dosyası yükleyebilirsiniz.'
     }
   }
 }

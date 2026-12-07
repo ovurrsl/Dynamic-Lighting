@@ -1,5 +1,7 @@
+import { linearToOklab, oklabToLinear, type Oklab } from '#lib/engine/adjust'
 import type { Clock, LedColors } from '#lib/engine/types'
 import { allocLedColors } from '#lib/engine/types'
+import { clamp01 } from '#lib/light'
 
 /**
  * Temporal smoothing: turns a stream of per-frame LED targets into a steady
@@ -37,11 +39,98 @@ import { allocLedColors } from '#lib/engine/types'
 
 export type SmoothingMode = 'linear' | 'decay' | 'asymmetric'
 
+export type SmoothingColorSpace = 'linear' | 'oklab'
+
+export const SMOOTHING_COLOR_SPACES: readonly SmoothingColorSpace[] = Object.freeze(['linear', 'oklab'])
+
+export interface Oklch {
+  L: number
+  C: number
+  h: number
+}
+
+const ACHROMATIC_CHROMA_EPS = 1e-4
+
+export { linearToOklab, oklabToLinear, type Oklab }
+
+/** Converts Oklab `(L, a, b)` into Oklch `(L, C, h)` with hue in degrees `[0, 360)`. */
+export function oklabToOklch (lab: Oklab): Oklch {
+  const C = Math.hypot(lab.a, lab.b)
+  if (C < 1e-7) return { L: lab.L, C: 0, h: 0 }
+  const h = ((Math.atan2(lab.b, lab.a) * 180) / Math.PI + 360) % 360
+  return { L: lab.L, C, h }
+}
+
+/** Converts Oklch `(L, C, h)` (hue in degrees) into Oklab `(L, a, b)`. */
+export function oklchToOklab (lch: Oklch): Oklab {
+  if (lch.C <= 0) return { L: lch.L, a: 0, b: 0 }
+  const rad = (lch.h * Math.PI) / 180
+  return { L: lch.L, a: lch.C * Math.cos(rad), b: lch.C * Math.sin(rad) }
+}
+
+/**
+ * Interpolates between two Oklab colours using shortest-arc OKLCH hue/chroma
+ * balancing, falling back strictly to Cartesian OKLab `(L, a, b)` whenever
+ * either endpoint is near-neutral (`min(C_from, C_to) < 1e-4`).
+ */
+export function interpolateOklch (from: Oklab, to: Oklab, t: number): Oklab {
+  const cFrom = Math.hypot(from.a, from.b)
+  const cTo = Math.hypot(to.a, to.b)
+  if (Math.min(cFrom, cTo) < ACHROMATIC_CHROMA_EPS) {
+    return {
+      L: from.L + (to.L - from.L) * t,
+      a: from.a + (to.a - from.a) * t,
+      b: from.b + (to.b - from.b) * t
+    }
+  }
+  const fromLch = oklabToOklch(from)
+  const toLch = oklabToOklch(to)
+  let dh = toLch.h - fromLch.h
+  if (dh > 180) dh -= 360
+  else if (dh < -180) dh += 360
+  const h = (((fromLch.h + dh * t) % 360) + 360) % 360
+  return oklchToOklab({
+    L: fromLch.L + (toLch.L - fromLch.L) * t,
+    C: fromLch.C + (toLch.C - fromLch.C) * t,
+    h
+  })
+}
+
+function linearFrameToOklabInto (src: LedColors, dst: LedColors): void {
+  for (let i = 0; i < src.length; i += 3) {
+    const r = src[i] as number
+    const g = src[i + 1] as number
+    const b = src[i + 2] as number
+    const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+    const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+    const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+    dst[i] = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s
+    dst[i + 1] = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s
+    dst[i + 2] = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
+  }
+}
+
+function oklabFrameToLinearInto (src: LedColors, dst: LedColors): void {
+  for (let i = 0; i < src.length; i += 3) {
+    const L = src[i] as number
+    const a = src[i + 1] as number
+    const b = src[i + 2] as number
+    const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3
+    const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3
+    const s = (L - 0.0894841775 * a - 1.2914855480 * b) ** 3
+    dst[i] = clamp01(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s)
+    dst[i + 1] = clamp01(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s)
+    dst[i + 2] = clamp01(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s)
+  }
+}
+
 export interface SmootherBaseOptions {
   /** Number of LEDs; the frames are `count * 3` floats. */
   count: number
   /** Output frame rate. The only rate limiter in the pipeline. Default 120. */
   outputHz?: number
+  /** Temporal smoothing colour space (`'linear'` default, `'oklab'` opt-in). */
+  colorSpace?: SmoothingColorSpace
 }
 
 /** Port of Hyperion's `linear` type: a straight-line approach to the target. */
@@ -107,6 +196,7 @@ export type SmootherOptions = LinearSmootherOptions | DecaySmootherOptions | Asy
 
 export interface Smoother {
   readonly mode: SmoothingMode
+  readonly colorSpace: SmoothingColorSpace
   /** Current LED count; changes when `setTarget` sees a frame of another size. */
   readonly count: number
   /**
@@ -234,6 +324,7 @@ export function createSmoother (options: SmootherOptions, clock: Clock): Smoothe
  */
 abstract class SmootherBase implements Smoother {
   abstract readonly mode: SmoothingMode
+  readonly colorSpace: SmoothingColorSpace
 
   protected readonly clock: Clock
   protected readonly outputHz: number
@@ -241,6 +332,8 @@ abstract class SmootherBase implements Smoother {
   /** Where the output is now. Float32 so the emitted frame is bit-identical to it. */
   protected state: LedColors
   protected target: LedColors
+  /** Scratch buffer used when converting incoming linear targets to OKLab. */
+  private targetScratch: LedColors | null = null
   /** Time the current target arrived; null before the first `setTarget`. */
   protected targetSetTime: number | null = null
   /** Time of the last emitted frame; null before the first. */
@@ -250,6 +343,10 @@ abstract class SmootherBase implements Smoother {
 
   constructor (options: SmootherBaseOptions, clock: Clock) {
     this.clock = clock
+    this.colorSpace = options.colorSpace ?? 'linear'
+    if (this.colorSpace !== 'linear' && this.colorSpace !== 'oklab') {
+      throw new RangeError(`smooth: unknown colorSpace ${String(this.colorSpace)}`)
+    }
     this.outputHz = options.outputHz ?? SMOOTHING_DEFAULTS.outputHz
     requirePositive('outputHz', this.outputHz)
     this.output = new Cadence(1000 / this.outputHz)
@@ -268,6 +365,14 @@ abstract class SmootherBase implements Smoother {
       if (colors.length % 3 !== 0) throw new RangeError(`smooth: frame length ${colors.length} is not a multiple of 3`)
       this.reset(colors.length / 3)
     }
+    let nextTarget: LedColors = colors
+    if (this.colorSpace === 'oklab') {
+      if (this.targetScratch === null || this.targetScratch.length !== colors.length) {
+        this.targetScratch = allocLedColors(this.ledCount)
+      }
+      linearFrameToOklabInto(colors, this.targetScratch)
+      nextTarget = this.targetScratch
+    }
     // Whether anything in the frame differs from the target already held: a
     // still image re-sent every frame is not a new target, and the modes that
     // time their approach from the target's arrival must not restart on it.
@@ -275,13 +380,13 @@ abstract class SmootherBase implements Smoother {
     if (!changed) {
       const target = this.target
       for (let i = 0; i < target.length; i++) {
-        if (target[i] !== colors[i]) {
+        if (target[i] !== nextTarget[i]) {
           changed = true
           break
         }
       }
     }
-    this.target.set(colors)
+    this.target.set(nextTarget)
     this.targetSetTime = now
     this.onTarget(now, changed)
   }
@@ -295,7 +400,11 @@ abstract class SmootherBase implements Smoother {
     // Emit a copy rather than `state` itself: the caller gets a buffer it cannot
     // corrupt the smoother through, and `current()` stays put between emits
     // even when the internal state keeps moving.
-    this.out.set(this.state)
+    if (this.colorSpace === 'oklab') {
+      oklabFrameToLinearInto(this.state, this.out)
+    } else {
+      this.out.set(this.state)
+    }
     this.lastEmit = now
     return this.out
   }
@@ -309,6 +418,9 @@ abstract class SmootherBase implements Smoother {
     this.state = allocLedColors(this.ledCount)
     this.target = allocLedColors(this.ledCount)
     this.out = allocLedColors(this.ledCount)
+    if (this.colorSpace === 'oklab') {
+      this.targetScratch = allocLedColors(this.ledCount)
+    }
     this.targetSetTime = null
     // The integration origin goes too; the cadence lives in `output` and stays.
     this.lastEmit = null
@@ -602,8 +714,8 @@ class AsymmetricSmoother extends SmootherBase {
       if (!Number.isFinite(x)) continue
       const a = accepted[i] as number
       const diff = x - a
-      const eps = Math.max(absFloor, relFloor * a)
-      if (diff < eps && diff > -eps) continue
+      const eps = Math.max(absFloor, relFloor * Math.abs(a))
+      if (Math.abs(diff) < eps) continue
       accepted[i] = x
     }
   }
@@ -632,13 +744,35 @@ class AsymmetricSmoother extends SmootherBase {
     const attack = 1 - Math.exp(-dt / this.attackMs)
     const release = 1 - Math.exp(-dt / this.releaseMs)
 
+    if (this.colorSpace === 'oklab') {
+      // Attack vs release is decided from perceptual lightness ΔL = target.L - state.L,
+      // never from the signed sign of OKLab `a` or `b`.
+      for (let i = 0; i < state.length; i += 3) {
+        const dL = (accepted[i] as number) - (state[i] as number)
+        const rate = dL > 0 ? attack : release
+        for (let c = 0; c < 3; c++) {
+          const idx = i + c
+          const y = state[idx] as number
+          const x = accepted[idx] as number
+          const diff = x - y
+          if (diff === 0) continue
+          if (Math.abs(diff) < absFloor) {
+            state[idx] = x
+            continue
+          }
+          state[idx] = y + diff * rate
+        }
+      }
+      return
+    }
+
     for (let i = 0; i < state.length; i++) {
       const y = state[i] as number
       const x = accepted[i] as number
       const diff = x - y
       if (diff === 0) continue
       // Below the wire's resolution: land, do not creep.
-      if (diff < absFloor && diff > -absFloor) {
+      if (Math.abs(diff) < absFloor) {
         state[i] = x
         continue
       }

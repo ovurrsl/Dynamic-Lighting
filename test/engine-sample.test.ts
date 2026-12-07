@@ -931,3 +931,38 @@ test('dominant skips non-finite pixels so NaN/Infinity never lands in bin 0 or p
   assert.deepEqual(led(sampleAll(s, allNan, 'dominant'), 0), [0, 0, 0])
   assert.deepEqual(led(sampleAll(s, solid(0.25, 0.5, 0.75, 10, 10), 'dominant'), 0), [0.25, 0.5, 0.75])
 })
+
+test('crop maps per-LED regions and unicolor modes to the cropped sub-rectangle', () => {
+  // Left half red (x < 32), right half blue (x >= 32). Crop to right half [0.5, 1] x [0, 1].
+  const g = grid(W, H, (x) => (x < W / 2 ? [1, 0, 0] : [0, 0, 1]))
+  const cropped = sampler(RECTS, W, H, { crop: { xMin: 0.5, xMax: 1, yMin: 0, yMax: 1 } })
+  for (const mode of ['mean', 'unicolorMean', 'dominant', 'unicolorDominant'] as const) {
+    const out = sampleAll(cropped, g, mode)
+    for (let i = 0; i < LEDS; i++) {
+      assertLed(out, i, [0, 0, 1], 1e-6, `${mode} cropped LED ${i}`)
+    }
+  }
+})
+
+test('narrow crop + large detected border never throws RangeError and keeps >= 1 active pixel per LED', () => {
+  // 128x72 grid with a narrow 10% crop (13x7 px) and a large border (leftRight=20, topBottom=10).
+  const g = solid(0.25, 0.5, 0.75, 128, 72)
+  const s = sampler(RECTS, 128, 72, { crop: { xMin: 0.45, xMax: 0.55, yMin: 0.45, yMax: 0.55 } })
+  assert.doesNotThrow(() => s.setBorder({ unknown: false, leftRight: 20, topBottom: 10 }))
+  const out = sampleAll(s, g, 'mean')
+  for (let i = 0; i < LEDS; i++) {
+    assert.ok(s.pixelIndices(i).length >= 1, `LED ${i} still samples >= 1 pixel`)
+    assertLed(out, i, [0.25, 0.5, 0.75], 1e-6, `LED ${i}`)
+  }
+
+  // Full-grid RangeError contract in setBorder remains intact.
+  assert.throws(() => s.setBorder({ unknown: false, leftRight: 64, topBottom: 0 }), RangeError)
+  assert.throws(() => s.setBorder({ unknown: false, leftRight: 0, topBottom: 36 }), RangeError)
+})
+
+test('rejects invalid or sub-minimum crop rectangles', () => {
+  assert.throws(() => sampler(RECTS, W, H, { crop: { xMin: -0.1, xMax: 1, yMin: 0, yMax: 1 } }), RangeError)
+  assert.throws(() => sampler(RECTS, W, H, { crop: { xMin: 0, xMax: 1.1, yMin: 0, yMax: 1 } }), RangeError)
+  assert.throws(() => sampler(RECTS, W, H, { crop: { xMin: 0.5, xMax: 0.505, yMin: 0, yMax: 1 } }), RangeError)
+  assert.throws(() => sampler(RECTS, W, H, { crop: { xMin: 0, xMax: 1, yMin: 0.8, yMax: 0.2 } }), RangeError)
+})

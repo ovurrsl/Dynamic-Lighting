@@ -196,6 +196,25 @@ test('DEFAULT_ENGINE_CONFIG parses identically without optional pipeline keys', 
   assert.equal('smoothing' in parsed, false)
   assert.equal('border' in parsed, false)
   assert.equal('adjustment' in parsed, false)
+  assert.equal('crop' in parsed, false)
+})
+
+test('crop and smoothing.colorSpace parse, validate, and round-trip cleanly', () => {
+  const withCropAndOklab = parseEngineConfig({
+    ...clone(DEFAULT_ENGINE_CONFIG),
+    smoothing: { mode: 'asymmetric', colorSpace: 'oklab' },
+    crop: { xMin: 0.1, xMax: 0.9, yMin: 0.15, yMax: 0.85 }
+  })
+  assert.equal(withCropAndOklab.smoothing?.colorSpace, 'oklab')
+  assert.deepEqual(withCropAndOklab.crop, { xMin: 0.1, xMax: 0.9, yMin: 0.15, yMax: 0.85 })
+  assert.deepEqual(deserialiseEngineConfig(serialiseEngineConfig(withCropAndOklab)), withCropAndOklab)
+
+  const base = (over: Record<string, unknown>): unknown => ({ ...clone(DEFAULT_ENGINE_CONFIG), ...over })
+  assert.equal(pathOf(() => parseEngineConfig(base({ smoothing: { colorSpace: 'srgb' } }))), 'smoothing.colorSpace')
+  assert.equal(pathOf(() => parseEngineConfig(base({ crop: null }))), 'config.crop')
+  assert.equal(pathOf(() => parseEngineConfig(base({ crop: { xMin: -0.1, xMax: 1, yMin: 0, yMax: 1 } }))), 'crop.xMin')
+  assert.equal(pathOf(() => parseEngineConfig(base({ crop: { xMin: 0.5, xMax: 0.505, yMin: 0, yMax: 1 } }))), 'crop.xMax')
+  assert.equal(pathOf(() => parseEngineConfig(base({ crop: { xMin: 0, xMax: 1, yMin: 0.6, yMax: 0.5 } }))), 'crop.yMax')
 })
 
 test('valid sampleMode, smoothing, border, and adjustment sections parse and round-trip cleanly', () => {

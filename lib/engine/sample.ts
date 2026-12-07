@@ -1,4 +1,4 @@
-import type { Border, LedColors, LedRect, LinearGrid, LinearRgb } from '#lib/engine/types'
+import type { Border, CropRect, LedColors, LedRect, LinearGrid, LinearRgb } from '#lib/engine/types'
 import { NO_BORDER } from '#lib/engine/types'
 
 /**
@@ -112,6 +112,11 @@ export interface SamplerOptions {
    * Outside the range it is clamped and reported in `warnings`. Default 2.
    */
   accuracyLevel?: number
+  /**
+   * Optional normalised sub-rectangle `[0, 1]` to crop the captured grid
+   * before border insets and per-LED sampling. Defaults to the full frame.
+   */
+  crop?: CropRect
 }
 
 export interface Sampler {
@@ -202,6 +207,8 @@ export function createSampler (options: SamplerOptions): Sampler {
 
 /** How many forced-skip LEDs a warning names before it says "and more". */
 const NAMED_LEDS_IN_WARNING = 8
+const FULL_CROP: Readonly<CropRect> = Object.freeze({ xMin: 0, xMax: 1, yMin: 0, yMax: 1 })
+const MIN_CROP_SPAN = 0.01
 
 class LedSampler implements Sampler {
   readonly width: number
@@ -210,6 +217,11 @@ class LedSampler implements Sampler {
   readonly warnings: string[] = []
 
   private readonly rects: readonly Readonly<LedRect>[]
+  private readonly cropRect: Readonly<CropRect>
+  private readonly cropX0: number
+  private readonly cropX1: number
+  private readonly cropY0: number
+  private readonly cropY1: number
   /** Pixels stepped along each axis: reducedPixelSetFactor + 1 (.cpp:83). */
   private readonly step: number
   private readonly clusterCount: number
@@ -245,6 +257,15 @@ class LedSampler implements Sampler {
     }
     this.width = width
     this.height = height
+    this.cropRect = options.crop === undefined ? FULL_CROP : validateCrop(options.crop)
+    const cropX0 = Math.max(0, Math.min(width - 1, Math.round(width * this.cropRect.xMin)))
+    const cropX1 = Math.min(width, Math.max(cropX0 + 1, Math.round(width * this.cropRect.xMax)))
+    const cropY0 = Math.max(0, Math.min(height - 1, Math.round(height * this.cropRect.yMin)))
+    const cropY1 = Math.min(height, Math.max(cropY0 + 1, Math.round(height * this.cropRect.yMax)))
+    this.cropX0 = cropX0
+    this.cropX1 = cropX1
+    this.cropY0 = cropY0
+    this.cropY1 = cropY1
     this.rects = layout.map(validateRect)
     this.count = this.rects.length
 
@@ -355,16 +376,24 @@ class LedSampler implements Sampler {
    * per size and there is nothing to allocate per pixel.
    */
   private rebuild (leftRight: number, topBottom: number): void {
-    const { width, height, count, rects, starts, bounds, forced } = this
+    const { width, count, rects, starts, bounds, forced, cropX0, cropX1, cropY0, cropY1 } = this
     this.warnings.length = this.fixedWarnings
     this.currentBorder = Object.freeze({ unknown: false, leftRight, topBottom })
 
+    // Map the crop rectangle first, then clamp effective border insets so
+    // activeW >= 1 && activeH >= 1 even when BorderDetector probes a full grid
+    // alongside a narrow crop.
+    const cropW = cropX1 - cropX0
+    const cropH = cropY1 - cropY0
+    const effLeftRight = Math.min(leftRight, Math.floor((cropW - 1) / 2))
+    const effTopBottom = Math.min(topBottom, Math.floor((cropH - 1) / 2))
+
     // .cpp:39-42. Hyperion calls the left/right inset `verticalBorder`
     // (types.ts explains why the names were dropped).
-    const xOffset = leftRight
-    const activeW = width - 2 * leftRight
-    const yOffset = topBottom
-    const activeH = height - 2 * topBottom
+    const xOffset = cropX0 + effLeftRight
+    const activeW = cropW - 2 * effLeftRight
+    const yOffset = cropY0 + effTopBottom
+    const activeH = cropH - 2 * effTopBottom
 
     let total = 0
     let forcedCount = 0
@@ -446,8 +475,12 @@ class LedSampler implements Sampler {
 
   private allPixels (): Int32Array {
     if (this.wholeGrid === null) {
-      const all = new Int32Array(this.width * this.height)
-      for (let i = 0; i < all.length; i++) all[i] = i
+      const { cropX0, cropX1, cropY0, cropY1, width } = this
+      const all = new Int32Array((cropX1 - cropX0) * (cropY1 - cropY0))
+      let k = 0
+      for (let y = cropY0; y < cropY1; y++) {
+        for (let x = cropX0; x < cropX1; x++) all[k++] = y * width + x
+      }
       this.wholeGrid = all
     }
     return this.wholeGrid
@@ -693,4 +726,18 @@ function validateRect (rect: LedRect, led: number): Readonly<LedRect> {
     if (!(v >= 0 && v <= 1)) throw new RangeError(`sample: LED ${led} ${edge} must be in [0, 1], got ${v}`)
   }
   return Object.freeze({ xMin: rect.xMin, xMax: rect.xMax, yMin: rect.yMin, yMax: rect.yMax })
+}
+
+function validateCrop (crop: CropRect): Readonly<CropRect> {
+  for (const edge of ['xMin', 'xMax', 'yMin', 'yMax'] as const) {
+    const v = crop[edge]
+    if (!(v >= 0 && v <= 1)) throw new RangeError(`sample: crop.${edge} must be in [0, 1], got ${v}`)
+  }
+  if (crop.xMax - crop.xMin < MIN_CROP_SPAN) {
+    throw new RangeError(`sample: crop xMax - xMin must be at least ${MIN_CROP_SPAN}, got ${crop.xMax - crop.xMin}`)
+  }
+  if (crop.yMax - crop.yMin < MIN_CROP_SPAN) {
+    throw new RangeError(`sample: crop yMax - yMin must be at least ${MIN_CROP_SPAN}, got ${crop.yMax - crop.yMin}`)
+  }
+  return Object.freeze({ xMin: crop.xMin, xMax: crop.xMax, yMin: crop.yMin, yMax: crop.yMax })
 }

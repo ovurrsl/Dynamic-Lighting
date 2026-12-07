@@ -1,5 +1,26 @@
 import { build } from 'esbuild'
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+
+import { panelOrigins } from '#lib/extension/external'
+
+export function extensionMatchPatterns (raw = process.env.AMBIFLUX_EXTENSION_ORIGINS ?? '') {
+  return panelOrigins(raw).map((origin) => `${origin}/*`)
+}
+
+export function stampManifest (manifest, raw = process.env.AMBIFLUX_EXTENSION_ORIGINS ?? '') {
+  const matches = extensionMatchPatterns(raw)
+  const next = structuredClone(manifest)
+  if (next.externally_connectable && typeof next.externally_connectable === 'object') {
+    next.externally_connectable.matches = matches
+  }
+  if (Array.isArray(next.content_scripts)) {
+    for (const script of next.content_scripts) {
+      if (script && typeof script === 'object') script.matches = matches
+    }
+  }
+  return next
+}
 
 /**
  * Three unpacked trees, one shared engine:
@@ -9,7 +30,13 @@ import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
  *
  * No popup, options page, side panel, or native messaging host.
  */
+function isMain () {
+  return process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.argv[1]
+}
+
+async function main () {
 rmSync('extension/dist', { recursive: true, force: true })
+const originBanner = `globalThis.__AMBIFLUX_EXTENSION_ORIGINS__=${JSON.stringify(process.env.AMBIFLUX_EXTENSION_ORIGINS ?? '')};\n`
 
 const chromium = {
   entryPoints: ['extension/src/sw.ts', 'extension/src/offscreen.ts'],
@@ -19,7 +46,8 @@ const chromium = {
   platform: 'browser',
   sourcemap: true,
   minify: false,
-  logLevel: 'info'
+  logLevel: 'info',
+  banner: { js: originBanner }
 }
 
 for (const target of ['chrome', 'edge']) {
@@ -27,8 +55,9 @@ for (const target of ['chrome', 'edge']) {
   mkdirSync(outdir, { recursive: true })
   await build({ ...chromium, outdir })
   const manifestName = target === 'chrome' ? 'extension/manifest.json' : 'extension/manifest.edge.json'
-  cpSync(manifestName, `${outdir}/manifest.json`)
-  cpSync('extension/src/offscreen.html', `${outdir}/offscreen.html`)
+  const stamped = stampManifest(JSON.parse(readFileSync(manifestName, 'utf8')))
+  writeFileSync(`${outdir}/manifest.json`, `${JSON.stringify(stamped, null, 2)}\n`)
+  writeFileSync(`${outdir}/offscreen.html`, readFileSync('extension/src/offscreen.html'))
 }
 
 const firefoxDir = 'extension/dist/firefox'
@@ -45,9 +74,11 @@ await build({
   platform: 'browser',
   sourcemap: true,
   minify: false,
-  logLevel: 'info'
+  logLevel: 'info',
+  banner: { js: originBanner }
 })
-cpSync('extension/manifest.firefox.json', `${firefoxDir}/manifest.json`)
+const firefoxManifest = stampManifest(JSON.parse(readFileSync('extension/manifest.firefox.json', 'utf8')))
+writeFileSync(`${firefoxDir}/manifest.json`, `${JSON.stringify(firefoxManifest, null, 2)}\n`)
 
 const forbidden = ['default_popup', 'options_ui', 'side_panel', 'sidebar_action', 'nativeMessaging']
 for (const dir of ['chrome', 'edge', 'firefox']) {
@@ -58,4 +89,9 @@ for (const dir of ['chrome', 'edge', 'firefox']) {
     }
   }
   writeFileSync(`extension/dist/${dir}/.built`, 'ui-less\n')
+}
+}
+
+if (isMain()) {
+  await main()
 }

@@ -16,7 +16,7 @@
     "test": "node --experimental-strip-types --test \"test/*.test.ts\" \"test/*.test.mjs\"",
     "agents:sync": "node scripts/agents-sync.mjs",
     "agents:check": "node scripts/agents-sync.mjs --check",
-    "build:extension": "node scripts/build-extension.mjs",
+    "build:extension": "node --experimental-strip-types scripts/build-extension.mjs",
     "typecheck:extension": "tsc -p extension --noEmit"
   },
   "dependencies": {

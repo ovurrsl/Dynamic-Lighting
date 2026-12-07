@@ -9,9 +9,6 @@
   "content_scripts": [
     {
       "matches": [
-        "https://amazing-honeydew-lapwing-20.hostingersite.com/*",
-        "https://ambiflux-revor.vercel.app/*",
-        "https://ambiflux.vercel.app/*",
         "http://localhost:3000/*",
         "http://127.0.0.1:3000/*"
       ],

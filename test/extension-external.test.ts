@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { EXTERNAL_PANEL_ORIGINS, isAllowedExternalOrigin, stripExternalPreview } from '#lib/extension/external'
+import { LOCAL_PANEL_ORIGINS, isAllowedExternalOrigin, panelOrigins, parseExtensionOrigins, stripExternalPreview } from '#lib/extension/external'
 import type { EngineStats } from '#lib/extension/messages'
 
 const manifest = JSON.parse(readFileSync(
@@ -12,16 +12,20 @@ const manifest = JSON.parse(readFileSync(
   'utf8'
 )) as { externally_connectable: { matches: string[] } }
 
-test('externally_connectable is the panel origins, with localhost pinned to port 3000', () => {
+test('externally_connectable is localhost until the build adds env origins', () => {
   const matches = manifest.externally_connectable.matches
-  assert.deepEqual(matches, EXTERNAL_PANEL_ORIGINS.map((origin) => `${origin}/*`))
+  assert.deepEqual(matches, LOCAL_PANEL_ORIGINS.map((origin) => `${origin}/*`))
   assert.equal(matches.some((match) => match === 'http://localhost/*' || match === 'http://127.0.0.1/*'), false)
-  assert.equal(isAllowedExternalOrigin('http://localhost:3000'), true)
-  assert.equal(isAllowedExternalOrigin('http://127.0.0.1:3000'), true)
-  assert.equal(isAllowedExternalOrigin('http://localhost:3001'), false)
-  assert.equal(isAllowedExternalOrigin('http://localhost'), false)
-  assert.equal(isAllowedExternalOrigin('https://evil.example'), false)
-  assert.equal(isAllowedExternalOrigin(undefined), false)
+  assert.equal(isAllowedExternalOrigin('http://localhost:3000', ''), true)
+  assert.equal(isAllowedExternalOrigin('http://127.0.0.1:3000', ''), true)
+  assert.equal(isAllowedExternalOrigin('http://localhost:3001', ''), false)
+  assert.equal(isAllowedExternalOrigin('http://localhost', ''), false)
+  assert.equal(isAllowedExternalOrigin('https://evil.example', ''), false)
+  assert.equal(isAllowedExternalOrigin(undefined, ''), false)
+  const extra = 'https://panel.example'
+  assert.deepEqual(parseExtensionOrigins(` ${extra}/ , not a url `), [extra])
+  assert.deepEqual(panelOrigins(`${extra}/*`), [...LOCAL_PANEL_ORIGINS, extra])
+  assert.equal(isAllowedExternalOrigin(extra, extra), true)
 })
 
 test('an external status reply drops the LED preview and keeps the counters', () => {

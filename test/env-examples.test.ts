@@ -19,6 +19,7 @@ test('.env.example and .env.local.example list the same variable names', () => {
   const localKeys = keys(local)
   assert.deepEqual(localKeys, serverKeys)
   assert.deepEqual(serverKeys, [
+    'AMBIFLUX_EXTENSION_ORIGINS',
     'CLIENT_IP_HEADER',
     'CLIENT_IP_HOPS',
     'CORS_ORIGINS',
@@ -26,6 +27,9 @@ test('.env.example and .env.local.example list the same variable names', () => {
     'RATE_LIMIT_MAX',
     'RATE_LIMIT_WINDOW_MS'
   ])
+  assert.equal(server.includes('AMBIFLUX_EXTENSION_ORIGINS=\n') || server.endsWith('AMBIFLUX_EXTENSION_ORIGINS='), true)
+  assert.equal(server.includes('vercel.app'), false)
+  assert.equal(local.includes('hostingersite.com'), false)
   assert.equal(server.includes('LICENCE_'), false)
   assert.equal(local.includes('LICENCE_'), false)
   assert.equal(server.includes('SUPABASE_'), false)

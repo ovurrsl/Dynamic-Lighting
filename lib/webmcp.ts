@@ -57,7 +57,7 @@ async function defaultFetchMarkdown (path: string): Promise<string> {
 /**
  * Builds the WebMCP tool definitions exposed via `navigator.modelContext.registerTool`
  * so in-browser agents can inspect AmbiFlux metadata, fetch clean Markdown docs,
- * or inspect locally saved monitor profiles.
+ * or read locally saved monitor profiles without scraping DOM markup.
  */
 export function createAmbiFluxWebMcpTools (handlers: WebMcpToolHandlers = {}): WebMcpTool[] {
   const fetchMarkdown = handlers.fetchMarkdown ?? defaultFetchMarkdown

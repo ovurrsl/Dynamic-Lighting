@@ -3,7 +3,7 @@ import test from 'node:test'
 
 import { DEFAULT_ENGINE_CONFIG, resolveLayout, type LayoutConfig } from '#lib/engine/config'
 import { LAYOUT_DEFAULTS, MATRIX_REFERENCE, REFERENCE_LAYOUT } from '#lib/engine/layout'
-import { frameAspect, wireOrderColor } from '#lib/preview'
+import { frameAspect, parsePreviewColor, wireOrderColor } from '#lib/preview'
 
 const classic = (over: Partial<LayoutConfig> = {}): LayoutConfig =>
   ({ kind: 'classic', ...REFERENCE_LAYOUT, ...over } as LayoutConfig)
@@ -38,4 +38,12 @@ test('the wire-order ramp never gives the last LED the first one hue', () => {
 test('a single LED, and none at all, still produce a colour', () => {
   assert.match(wireOrderColor(0, 1), /^hsl\(0 /)
   assert.match(wireOrderColor(0, 0), /^hsl\(0 /)
+})
+
+test('parsePreviewColor decodes hex and rgb CSS colour strings', () => {
+  assert.deepEqual(parsePreviewColor('#3b82f6'), [59, 130, 246])
+  assert.deepEqual(parsePreviewColor('#f0a'), [255, 0, 170])
+  assert.deepEqual(parsePreviewColor('rgb(41 91 172)'), [41, 91, 172])
+  assert.deepEqual(parsePreviewColor('rgb(255, 0, 128)'), [255, 0, 128])
+  assert.deepEqual(parsePreviewColor('invalid'), [0, 0, 0])
 })

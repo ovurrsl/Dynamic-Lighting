@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { LEVELS_16BIT, LEVELS_8BIT, createDither, type Dither, type DitherOutput } from '#lib/engine/dither'
+import { DITHER16_STEP, LEVELS_16BIT, LEVELS_8BIT, createDither, stepTemporalDither16, type Dither, type DitherOutput } from '#lib/engine/dither'
 import { REFERENCE_LAYOUT, ledCount } from '#lib/engine/layout'
 import { allocLedColors, fillLedColors, type LedColors } from '#lib/engine/types'
 import { encodeLinear16, encodeLinear8 } from '#lib/light'
@@ -622,4 +622,34 @@ test('a wide enough output from another realm is accepted', async () => {
   const dither = createDither(1, LEVELS_16BIT)
   dither.apply(new Float32Array([1, 0.5, 0]), foreign)
   assert.deepEqual(Array.from(foreign), [65535, 32768, 0])
+})
+
+test('16-bit temporal dither keeps a dark in-between tone and stays still on an exact 8-bit step', () => {
+  // 10.4/255 as the host would send it: round(10.4/255 * 65535).
+  const code = Math.round((10.4 / 255) * 65535)
+  let residual = 0
+  let sum = 0
+  const frames = 50
+  const seen = new Set<number>()
+  for (let i = 0; i < frames; i++) {
+    const step = stepTemporalDither16(code, residual)
+    residual = step.residual
+    sum += step.out
+    seen.add(step.out)
+    assert.ok(step.out >= 0 && step.out <= 255)
+    assert.ok(step.residual >= -256 && step.residual <= 256)
+  }
+  const average = sum / frames
+  assert.ok(Math.abs(average - code / DITHER16_STEP) < 0.05, `average ${average} vs ${code / DITHER16_STEP}`)
+  assert.ok(seen.size > 1, 'a fractional 16-bit code must not collapse to one 8-bit value')
+
+  for (let k = 0; k <= 255; k++) {
+    let acc = 0
+    for (let frame = 0; frame < 8; frame++) {
+      const step = stepTemporalDither16(k * DITHER16_STEP, acc)
+      acc = step.residual
+      assert.equal(step.out, k, `exact step ${k} flickered to ${step.out}`)
+    }
+    assert.equal(acc, 0)
+  }
 })

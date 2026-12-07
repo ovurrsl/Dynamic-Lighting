@@ -32,3 +32,35 @@ export function wireOrderColor (index: number, count: number): string {
   const hue = count > 1 ? (index / count) * 300 : 0
   return `hsl(${hue} 85% 55% / 0.75)`
 }
+
+function clampByte (value: number): number {
+  if (!Number.isFinite(value)) return 0
+  return Math.max(0, Math.min(255, Math.round(value)))
+}
+
+/**
+ * Parses a preview CSS colour string (`#rrggbb`, `#rgb`, `rgb(r g b)` or
+ * `rgb(r, g, b)`) into 8-bit RGB channels for WebGPU/WebGL2/Canvas 2D.
+ */
+export function parsePreviewColor (input: string): [number, number, number] {
+  const trimmed = input.trim()
+  if (trimmed.startsWith('#')) {
+    const hex = trimmed.slice(1)
+    if (hex.length === 3) {
+      const r = Number.parseInt(hex[0]! + hex[0]!, 16)
+      const g = Number.parseInt(hex[1]! + hex[1]!, 16)
+      const b = Number.parseInt(hex[2]! + hex[2]!, 16)
+      return Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b) ? [r, g, b] : [0, 0, 0]
+    }
+    if (hex.length >= 6) {
+      const n = Number.parseInt(hex.slice(0, 6), 16)
+      if (Number.isFinite(n)) return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
+    }
+    return [0, 0, 0]
+  }
+  const match = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i.exec(trimmed)
+  if (match !== null) {
+    return [clampByte(Number(match[1])), clampByte(Number(match[2])), clampByte(Number(match[3]))]
+  }
+  return [0, 0, 0]
+}

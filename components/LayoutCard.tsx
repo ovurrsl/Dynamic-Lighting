@@ -555,15 +555,17 @@ export function LayoutCard ({
                 </NumberField>
 
                 <Switch
+                  aria-label="Saat yönünde"
+                  className="min-h-11"
                   isSelected={layout.clockwise}
                   size="md"
                   onChange={(clockwise) => patchLayout({ clockwise })}
                 >
+                  <Switch.Control>
+                    <Switch.Thumb />
+                  </Switch.Control>
                   <Switch.Content>
-                    <Switch.Control>
-                      <Switch.Thumb />
-                    </Switch.Control>
-                    Saat yönünde
+                    <Label>Saat yönünde</Label>
                   </Switch.Content>
                 </Switch>
               </div>
@@ -771,6 +773,8 @@ export function LayoutCard ({
                   <div className="flex flex-col gap-3 border-t border-default/30 pt-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <Switch
+                        aria-label="Yamukluk (Keystone) köşe düzeltmesi"
+                        className="min-h-11"
                         isSelected={layout.keystone !== undefined}
                         size="md"
                         onChange={(enabled) => {
@@ -785,11 +789,11 @@ export function LayoutCard ({
                           }
                         }}
                       >
+                        <Switch.Control>
+                          <Switch.Thumb />
+                        </Switch.Control>
                         <Switch.Content>
-                          <Switch.Control>
-                            <Switch.Thumb />
-                          </Switch.Control>
-                          Yamukluk (Keystone) köşe düzeltmesi
+                          <Label>Yamukluk (Keystone) köşe düzeltmesi</Label>
                         </Switch.Content>
                       </Switch>
                       {layout.keystone !== undefined && (
@@ -1039,15 +1043,17 @@ export function LayoutCard ({
                     </NumberField>
                   )}
                   <Switch
+                    aria-label="Zamansal dither (16-bit, firmware)"
+                    className="min-h-11"
                     isSelected={draft.smoothing?.dither ?? false}
                     size="md"
                     onChange={(dither) => patchSmoothing({ dither })}
                   >
+                    <Switch.Control>
+                      <Switch.Thumb />
+                    </Switch.Control>
                     <Switch.Content>
-                      <Switch.Control>
-                        <Switch.Thumb />
-                      </Switch.Control>
-                      Zamansal dither (8-bit şeritler için)
+                      <Label>Zamansal dither (16-bit, firmware)</Label>
                     </Switch.Content>
                   </Switch>
                 </div>
@@ -1057,15 +1063,17 @@ export function LayoutCard ({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="text-sm font-semibold">Siyah kenar (Letterbox)</h4>
                   <Switch
+                    aria-label="Algılama etkin"
+                    className="min-h-11"
                     isSelected={borderEnabled}
                     size="md"
                     onChange={(enabled) => patchBorder({ enabled })}
                   >
+                    <Switch.Control>
+                      <Switch.Thumb />
+                    </Switch.Control>
                     <Switch.Content>
-                      <Switch.Control>
-                        <Switch.Thumb />
-                      </Switch.Control>
-                      Algılama etkin
+                      <Label>Algılama etkin</Label>
                     </Switch.Content>
                   </Switch>
                 </div>
@@ -1212,15 +1220,17 @@ export function LayoutCard ({
                 </div>
 
                 <Switch
+                  aria-label="Taban ışığında rengi koru"
+                  className="min-h-11"
                   isSelected={adjBacklightColored}
                   size="md"
                   onChange={(backlightColored) => patchAdjustment({ backlightColored })}
                 >
+                  <Switch.Control>
+                    <Switch.Thumb />
+                  </Switch.Control>
                   <Switch.Content>
-                    <Switch.Control>
-                      <Switch.Thumb />
-                    </Switch.Control>
-                    Taban ışığında rengi koru
+                    <Label>Taban ışığında rengi koru</Label>
                   </Switch.Content>
                 </Switch>
               </div>

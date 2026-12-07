@@ -113,3 +113,9 @@ referans yok.
 Bir MCP sunucusu `.mcp.json`'a yazılmakla çalışmaya başlamıyor — Claude Code
 onay istiyor. Bu kasıtlı ve atlatılmaması gereken bir şey: bir depo, klonlayan
 kişinin ajanında kendi başına süreç başlatamamalı. `/mcp` ile onayla.
+
+## Cursor
+
+Aynı üç sunucu Cursor için `.cursor/mcp.json` içindedir. Kök `.mcp.json`
+Claude Code formatıdır; Cursor onu okumaz. Kurallar `.cursor/rules/*.mdc`,
+iş akışları `.cursor/skills/`. Nasıl çağrılacağı: [`cursor.md`](cursor.md).

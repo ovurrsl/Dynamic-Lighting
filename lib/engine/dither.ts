@@ -25,15 +25,16 @@ import type { LedColors } from '#lib/engine/types'
  * saw. Call `apply` once per frame actually sent, never once per frame merely
  * computed.
  *
- * WHERE THIS RUNS - the decision the plan takes, recorded here so nobody wires
- * it in twice: the firmware dithers when it receives 16-bit (a sigma-delta on
- * the strip's own refresh), so on the 16-bit `Afx` path the HOST DOES NOT
- * DITHER. Doing it in both places is double dithering - two error diffusers
- * with independent residuals fighting over the same LSB, which reads as noise,
- * not as extra resolution. This module is for the 8-bit Adalight/AWA
- * compatibility path, where 255 levels of linear light band badly in exactly
- * the dark scenes a bias light lives in, and for a firmware that cannot dither.
- * It is exported and wired into nothing; the link layer decides.
+ * WHERE THIS RUNS - one dither, not two. The `Afx` path sends the linear value
+ * as a 16-bit code (`encodeLinear16`). The ESP32 firmware turns that into the
+ * 8-bit WS2812B code with {@link stepTemporalDither16}, once per frame it
+ * actually shows. The host must not also run `createDither` at 65535 levels:
+ * those neighbouring codes all round to the same 8-bit value, so the dark-scene
+ * tones disappear, and running both diffusers fights over the LSB. When
+ * `smoothing.dither` is false the host snaps each channel onto an exact 8-bit
+ * step (`k * 257`) before sending, and the firmware residual stays zero.
+ * `createDither` remains the reference for an 8-bit Adalight/AWA path and for
+ * the tests of the Hyperion port. It is not wired into the `Afx` sender.
  *
  * Representation: the input is linear light, floats 0..1, a flat Float32Array
  * (lib/engine/types.ts). Hyperion's `meanValues` are already in 0..255 units
@@ -61,10 +62,20 @@ import type { LedColors } from '#lib/engine/types'
  *    so it is treated as zero.
  */
 
-/** 8-bit codes, the Adalight/AWA path. */
+/**
+ * 8-bit codes, the Adalight/AWA path.
+ * TODO(roadmap): no sender uses this yet. A stock Adalight sketch would dither
+ * here at 255 levels; the Afx path dithers in firmware instead.
+ */
 export const LEVELS_8BIT = 255
-/** 16-bit codes, the `Afx` path; only for a firmware that does not dither itself. */
+/** 16-bit codes, the `Afx` wire. The strip dither is {@link stepTemporalDither16}, not this scale. */
 export const LEVELS_16BIT = 65535
+
+/**
+ * One 8-bit step, in 16-bit light units. 65535 / 255 = 257 exactly, so a code
+ * of `k * 257` is the 8-bit level `k` with no fraction left to dither.
+ */
+export const DITHER16_STEP = 257
 
 /** The quantised frame: one integer code per channel. `Uint16Array` for levels above 255. */
 export type DitherOutput = Uint8Array | Uint16Array
@@ -191,6 +202,32 @@ class TemporalDither implements Dither {
   residuals (): Float64Array {
     return this.residual
   }
+}
+
+/**
+ * Firmware temporal dither, 16-bit linear code to one 8-bit strip code.
+ *
+ * `residual` is the leftover in 16-bit units, kept per channel by the caller
+ * (the sketch uses `ditherAcc`). It stays inside [-256, 256]. An exact
+ * multiple of {@link DITHER16_STEP} emits a constant and returns the residual
+ * to 0. Anything in between alternates so the average matches the 16-bit target.
+ * The C in `AmbiFluxSerialAfx.ino` (`stepDither16`) is this function.
+ */
+export function stepTemporalDither16 (code: number, residual: number): { out: number, residual: number } {
+  if (!Number.isInteger(code) || code < 0 || code > LEVELS_16BIT) {
+    throw new RangeError(`stepTemporalDither16: code must be an integer in 0..65535, got ${code}`)
+  }
+  if (!Number.isFinite(residual)) {
+    throw new RangeError(`stepTemporalDither16: residual must be finite, got ${residual}`)
+  }
+  let acc = residual + code
+  let out = acc >= 0 ? Math.trunc((acc + 128) / DITHER16_STEP) : -Math.trunc(((-acc) + 128) / DITHER16_STEP)
+  if (out < 0) out = 0
+  else if (out > 255) out = 255
+  acc -= out * DITHER16_STEP
+  if (acc > 256) acc = 256
+  else if (acc < -256) acc = -256
+  return { out, residual: acc }
 }
 
 function validateCount (count: number): number {

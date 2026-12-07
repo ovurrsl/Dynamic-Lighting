@@ -2,21 +2,20 @@ import { createAdjustment, type Adjustment } from '#lib/engine/adjust'
 import { createBorderDetector, type BorderDetector } from '#lib/engine/border'
 import { resolveLayout, type BorderConfig, type EngineConfig } from '#lib/engine/config'
 import { allocLinearGrid, createRgbaDecoder } from '#lib/engine/decode'
-import { LEVELS_16BIT, createDither, type Dither } from '#lib/engine/dither'
+import { clamp01, encodeLinear16, encodeLinear16Snapped8, linearToSrgb } from '#lib/light'
 import { createColorOrder, type ColorOrderStage } from '#lib/engine/order'
 import { HEADER_SIZE, encodeAfx, frameSize } from '#lib/engine/protocol'
 import { createSampler, type SampleMode, type Sampler } from '#lib/engine/sample'
 import { createSmoother, type Smoother } from '#lib/engine/smooth'
 import { createArrivalMeter } from '#lib/engine/stats'
+import { createFrameHealth, type FrameProblem } from '#lib/capture-health'
 import { NO_BORDER, allocLedColors, fillLedColors, type Border, type LedColors, type LedRect } from '#lib/engine/types'
-import { clamp01, encodeLinear16, linearToSrgb } from '#lib/light'
 
 export const CAPTURE_GRID_W = 128
 export const CAPTURE_GRID_H = 72
 
 const OUTPUT_HZ = 120
-const WORKER_TICK_MS = 8
-const FALLBACK_TICK_MS = 4
+const TICK_MS = 4
 const FALLBACK_CAPTURE_MS = 16
 const PREVIEW_INTERVAL_MS = 66
 
@@ -64,8 +63,8 @@ interface PipelineStages {
   adjustment: Adjustment
   order: ColorOrderStage
   smoother: Smoother
-  dither: Dither | null
-  ditherCodes: Uint16Array | null
+  /** False snaps the wire to exact 8-bit steps so the firmware dither stays still. */
+  dither16: boolean
   captureColors: LedColors
   target: LedColors
   scratchOut: LedColors
@@ -120,7 +119,6 @@ function buildStages (config: EngineConfig, clock: () => number): PipelineStages
   const layout = resolveLayout(config)
   const leds = layout.length
   const wire = new Uint8Array(frameSize('Afx', leds))
-  const ditherEnabled = config.smoothing?.dither === true
   return {
     config,
     layout,
@@ -133,8 +131,7 @@ function buildStages (config: EngineConfig, clock: () => number): PipelineStages
       ...(config.colorOrder.overrides === undefined ? {} : { overrides: config.colorOrder.overrides })
     }),
     smoother: buildSmoother(config, leds, clock),
-    dither: ditherEnabled ? createDither(leds, LEVELS_16BIT) : null,
-    ditherCodes: ditherEnabled ? new Uint16Array(leds * 3) : null,
+    dither16: config.smoothing?.dither !== false,
     captureColors: allocLedColors(leds),
     target: allocLedColors(leds),
     scratchOut: allocLedColors(leds),
@@ -152,14 +149,6 @@ function zeroBlacklisted (colors: LedColors, layout: readonly LedRect[]): void {
       colors[off + 1] = 0
       colors[off + 2] = 0
     }
-  }
-}
-
-function encodeUint16Be (codes: Uint16Array, out: Uint8Array): void {
-  for (let i = 0; i < codes.length; i++) {
-    const v = codes[i] ?? 0
-    out[i * 2] = v >> 8
-    out[i * 2 + 1] = v & 0xff
   }
 }
 
@@ -208,12 +197,8 @@ export function createBrowserCapturePipeline (
 
   const encodeColorsToWire = (s: PipelineStages, colors: LedColors): Uint8Array => {
     s.order.apply(colors)
-    if (s.dither !== null && s.ditherCodes !== null) {
-      s.dither.apply(colors, s.ditherCodes)
-      encodeUint16Be(s.ditherCodes, s.wirePayload)
-    } else {
-      encodeLinear16(colors, s.wirePayload)
-    }
+    if (s.dither16) encodeLinear16(colors, s.wirePayload)
+    else encodeLinear16Snapped8(colors, s.wirePayload)
     encodeAfx(s.wirePayload, s.wire)
     return s.wire.slice()
   }
@@ -304,7 +289,6 @@ export function createBrowserCapturePipeline (
       enabled = on
       if (!on) {
         stages.smoother.reset()
-        stages.dither?.reset()
       } else if (solidLinear === null && hasCaptureFrame) {
         pushCaptureTarget(clock())
       }
@@ -354,6 +338,14 @@ export interface BrowserCaptureOptions {
   onWireFrame?: (wireFrame: Uint8Array) => void
   onEnded?: () => void
   onError?: (error: string) => void
+  /**
+   * The source went mute, black, or frozen. `null` clears a mute prompt.
+   * A minimised window is not painted on Windows, and DRM video is black.
+   * Picking the whole monitor again is the recovery. This is not a native helper.
+   */
+  onNeedsRepick?: (reason: FrameProblem | 'muted' | null) => void
+  /** About twice a second, the latest 128×72 frame, for an optional classifier. */
+  onSample?: (rgba: Uint8ClampedArray, width: number, height: number) => void
 }
 
 export interface BrowserCapture {
@@ -371,21 +363,8 @@ type VideoWithRvfc = HTMLVideoElement & {
   cancelVideoFrameCallback?: (handle: number) => void
 }
 
-interface CaptureVideoFrame {
-  close (): void
-}
-
-interface TrackProcessorInstance {
-  readonly readable: ReadableStream<CaptureVideoFrame>
-}
-
-type TrackProcessorCtor = new (init: { track: MediaStreamTrack; maxBufferSize?: number }) => TrackProcessorInstance
-
-type CanvasContext2DLike = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D
-
-function getTrackProcessorCtor (): TrackProcessorCtor | null {
-  const ctor = (globalThis as { MediaStreamTrackProcessor?: unknown }).MediaStreamTrackProcessor
-  return typeof ctor === 'function' ? (ctor as TrackProcessorCtor) : null
+interface TrackProcessor {
+  readable: ReadableStream<VideoFrame>
 }
 
 function isDocumentHidden (): boolean {
@@ -393,62 +372,18 @@ function isDocumentHidden (): boolean {
   return doc?.hidden === true
 }
 
-function createSurfaceContext (): CanvasContext2DLike | null {
-  const OffscreenCtor = (globalThis as { OffscreenCanvas?: typeof OffscreenCanvas }).OffscreenCanvas
-  if (typeof OffscreenCtor === 'function') {
-    const oc = new OffscreenCtor(CAPTURE_GRID_W, CAPTURE_GRID_H)
-    const ctx = oc.getContext('2d', { willReadFrequently: true })
-    if (ctx !== null) return ctx
+function openFrameWorker (track: MediaStreamTrack): Worker | null {
+  if (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined') return null
+  const Processor = (globalThis as { MediaStreamTrackProcessor?: new (init: { track: MediaStreamTrack }) => TrackProcessor }).MediaStreamTrackProcessor
+  if (Processor === undefined) return null
+  try {
+    const processor = new Processor({ track })
+    const worker = new Worker(new URL('./capture-frame-worker.ts', import.meta.url), { type: 'module' })
+    worker.postMessage({ type: 'start', readable: processor.readable }, [processor.readable])
+    return worker
+  } catch {
+    return null
   }
-  const doc = (globalThis as { document?: Document }).document
-  if (doc !== undefined && typeof doc.createElement === 'function') {
-    const canvas = doc.createElement('canvas')
-    canvas.width = CAPTURE_GRID_W
-    canvas.height = CAPTURE_GRID_H
-    return canvas.getContext('2d', { willReadFrequently: true })
-  }
-  return null
-}
-
-function startPulseTimer (intervalMs: number, onPulse: () => void): () => void {
-  const WorkerCtor = (globalThis as { Worker?: typeof Worker }).Worker
-  const BlobCtor = (globalThis as { Blob?: typeof Blob }).Blob
-  const urlApi = (globalThis as { URL?: typeof URL }).URL
-  if (
-    typeof WorkerCtor === 'function' &&
-    typeof BlobCtor === 'function' &&
-    urlApi !== undefined &&
-    typeof urlApi.createObjectURL === 'function'
-  ) {
-    let blobUrl: string | null = null
-    let worker: Worker | null = null
-    try {
-      const code = `const id = setInterval(() => postMessage(0), ${intervalMs}); onmessage = () => { clearInterval(id); close(); };`
-      blobUrl = urlApi.createObjectURL(new BlobCtor([code], { type: 'text/javascript' }))
-      worker = new WorkerCtor(blobUrl)
-      worker.onmessage = () => { onPulse() }
-      return () => {
-        if (worker !== null) {
-          try { worker.postMessage(0) } catch { /* ignore */ }
-          try { worker.terminate() } catch { /* ignore */ }
-          worker = null
-        }
-        if (blobUrl !== null) {
-          try { urlApi.revokeObjectURL(blobUrl) } catch { /* ignore */ }
-          blobUrl = null
-        }
-      }
-    } catch {
-      if (worker !== null) {
-        try { worker.terminate() } catch { /* ignore */ }
-      }
-      if (blobUrl !== null) {
-        try { urlApi.revokeObjectURL(blobUrl) } catch { /* ignore */ }
-      }
-    }
-  }
-  const timer = setInterval(onPulse, Math.min(intervalMs, FALLBACK_TICK_MS))
-  return () => { clearInterval(timer) }
 }
 
 function describeDisplayError (error: unknown): { cancelled: boolean; message: string } {
@@ -462,10 +397,11 @@ function describeDisplayError (error: unknown): { cancelled: boolean; message: s
 
 /**
  * Browser-side screen capture controller using `navigator.mediaDevices.getDisplayMedia`.
- * Prefers `MediaStreamTrackProcessor` + `createImageBitmap` + an inline Web Worker
- * heartbeat so capture and Web Serial output keep running at full rate even when
- * the browser tab is backgrounded (`document.hidden === true`), while falling back
- * cleanly to `<video>` + visibility-aware polling when MSTP is unavailable.
+ * Prefers a worker fed by `MediaStreamTrackProcessor`. That reader is not a
+ * document, so hiding the tab does not throttle it. Browsers without that API
+ * fall back to a hidden `<video>`, which a background tab will throttle.
+ * `displaySurface: 'monitor'` is a hint only. A minimised window is not
+ * painted on Windows. DRM video captures black. Both surface a re-pick prompt.
  */
 export function createBrowserCapture (options: BrowserCaptureOptions): BrowserCapture {
   const clock = (): number => performance.now()
@@ -480,36 +416,29 @@ export function createBrowserCapture (options: BrowserCaptureOptions): BrowserCa
   let generation = 0
   let stream: MediaStream | null = null
   let video: VideoWithRvfc | null = null
-  let ctx: CanvasContext2DLike | null = null
-  let reader: ReadableStreamDefaultReader<CaptureVideoFrame> | null = null
-  let processing: Promise<void> | null = null
+  let ctx: CanvasRenderingContext2D | null = null
   let rvfcId: number | null = null
   let pumpTimer: ReturnType<typeof setInterval> | null = null
-  let stopTickPulse: (() => void) | null = null
-  let removeVisibilityListener: (() => void) | null = null
+  let tickTimer: ReturnType<typeof setInterval> | null = null
+  let frameWorker: Worker | null = null
+  let lastSampleAt = -Infinity
   let lastUiEmitAt = -Infinity
   let forceUiEmit = true
 
   const clearResources = (): void => {
-    if (removeVisibilityListener !== null) {
-      removeVisibilityListener()
-      removeVisibilityListener = null
-    }
-    if (stopTickPulse !== null) {
-      stopTickPulse()
-      stopTickPulse = null
+    if (frameWorker !== null) {
+      frameWorker.onmessage = null
+      frameWorker.terminate()
+      frameWorker = null
     }
     if (pumpTimer !== null) {
       clearInterval(pumpTimer)
       pumpTimer = null
     }
-    if (reader !== null) {
-      const r = reader
-      reader = null
-      try { void r.cancel().catch(() => { /* ignore */ }) } catch { /* ignore */ }
-      try { r.releaseLock() } catch { /* ignore */ }
+    if (tickTimer !== null) {
+      clearInterval(tickTimer)
+      tickTimer = null
     }
-    processing = null
     if (video !== null && rvfcId !== null && typeof video.cancelVideoFrameCallback === 'function') {
       try { video.cancelVideoFrameCallback(rvfcId) } catch { /* ignore */ }
     }
@@ -528,12 +457,20 @@ export function createBrowserCapture (options: BrowserCaptureOptions): BrowserCa
     }
   }
 
+  const maybeSample = (rgba: Uint8ClampedArray, now: number): void => {
+    if (options.onSample === undefined) return
+    if (now - lastSampleAt < 2000) return
+    lastSampleAt = now
+    options.onSample(rgba, CAPTURE_GRID_W, CAPTURE_GRID_H)
+  }
+
   const emitTick = (now = clock()): void => {
     if (!running) return
     const emitted = pipeline.tick(now)
     if (emitted === null) return
     outputs.mark(now)
     options.onWireFrame?.(emitted.wireFrame)
+    // A hidden tab still drives the strip. The panel preview waits until it is visible.
     if (isDocumentHidden()) return
     if (forceUiEmit || now - lastUiEmitAt >= PREVIEW_INTERVAL_MS) {
       lastUiEmitAt = now
@@ -547,80 +484,6 @@ export function createBrowserCapture (options: BrowserCaptureOptions): BrowserCa
     }
   }
 
-  const processCapturedVideoFrame = async (frame: CaptureVideoFrame, arrivedAt: number, gen: number): Promise<void> => {
-    let bitmap: ImageBitmap | null = null
-    try {
-      const createBitmap = (globalThis as { createImageBitmap?: typeof createImageBitmap }).createImageBitmap
-      if (typeof createBitmap !== 'function') {
-        throw new Error('createImageBitmap unavailable')
-      }
-      bitmap = await createBitmap(frame as unknown as ImageBitmapSource, {
-        resizeWidth: CAPTURE_GRID_W,
-        resizeHeight: CAPTURE_GRID_H,
-        resizeQuality: 'high'
-      })
-      try { frame.close() } catch { /* ignore */ }
-      if (gen !== generation || !running || ctx === null) return
-      ctx.drawImage(bitmap as unknown as CanvasImageSource, 0, 0, CAPTURE_GRID_W, CAPTURE_GRID_H)
-      try { bitmap.close() } catch { /* ignore */ }
-      bitmap = null
-      const image = ctx.getImageData(0, 0, CAPTURE_GRID_W, CAPTURE_GRID_H)
-      pipeline.processRgba(image.data, arrivedAt)
-      emitTick(clock())
-    } finally {
-      if (bitmap !== null) {
-        try { bitmap.close() } catch { /* ignore */ }
-      }
-      try { frame.close() } catch { /* ignore */ }
-    }
-  }
-
-  const pumpTrackProcessor = async (
-    ProcessorCtor: TrackProcessorCtor,
-    track: MediaStreamTrack,
-    gen: number
-  ): Promise<void> => {
-    let r: ReadableStreamDefaultReader<CaptureVideoFrame> | null = null
-    try {
-      const processor = new ProcessorCtor({ track, maxBufferSize: 1 })
-      r = processor.readable.getReader()
-      reader = r
-      for (;;) {
-        const { value: frame, done } = await r.read()
-        if (done || frame === undefined) break
-        if (gen !== generation || !running) {
-          try { frame.close() } catch { /* ignore */ }
-          break
-        }
-        if (processing !== null) {
-          try { frame.close() } catch { /* ignore */ }
-          continue
-        }
-        const arrivedAt = clock()
-        processing = processCapturedVideoFrame(frame, arrivedAt, gen)
-          .catch((error: unknown) => {
-            if (gen === generation && running) {
-              const msg = error instanceof Error ? error.message : String(error)
-              stopInternal(true)
-              options.onError?.(msg)
-            }
-          })
-          .finally(() => { processing = null })
-      }
-    } catch (error) {
-      if (gen === generation && running) {
-        const msg = error instanceof Error ? error.message : String(error)
-        stopInternal(true)
-        options.onError?.(msg)
-      }
-    } finally {
-      if (r !== null) {
-        if (reader === r) reader = null
-        try { r.releaseLock() } catch { /* ignore */ }
-      }
-    }
-  }
-
   const captureVideoFrame = (now: number): void => {
     if (!running || video === null || ctx === null || video.readyState < 2) return
     try {
@@ -628,6 +491,7 @@ export function createBrowserCapture (options: BrowserCaptureOptions): BrowserCa
       const image = ctx.getImageData(0, 0, CAPTURE_GRID_W, CAPTURE_GRID_H)
       pipeline.processRgba(image.data, now)
       emitTick(now)
+      maybeSample(image.data, now)
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error)
       stopInternal(true)
@@ -663,7 +527,11 @@ export function createBrowserCapture (options: BrowserCaptureOptions): BrowserCa
       let acquired: MediaStream
       try {
         acquired = await navigator.mediaDevices.getDisplayMedia({
-          video: { frameRate: { ideal: 60 } },
+          // Hint only. The browser may still offer a window or a tab.
+          video: {
+            frameRate: { ideal: 60 },
+            displaySurface: 'monitor'
+          } as MediaTrackConstraints,
           audio: false
         })
       } catch (error) {
@@ -685,14 +553,7 @@ export function createBrowserCapture (options: BrowserCaptureOptions): BrowserCa
         return { ok: false, error: 'Seçilen kaynakta video akışı bulunamadı.' }
       }
 
-      const context = createSurfaceContext()
-      if (context === null) {
-        for (const t of acquired.getTracks()) t.stop()
-        return { ok: false, error: '2D canvas bağlamı oluşturulamadı.' }
-      }
-
       stream = acquired
-      ctx = context
       outputs.reset()
       lastUiEmitAt = -Infinity
       forceUiEmit = true
@@ -703,117 +564,84 @@ export function createBrowserCapture (options: BrowserCaptureOptions): BrowserCa
         stopInternal(true)
         options.onEnded?.()
       }, { once: true })
-
-      const ProcessorCtor = getTrackProcessorCtor()
-      const canUseTrackProcessor =
-        ProcessorCtor !== null &&
-        typeof (globalThis as { createImageBitmap?: unknown }).createImageBitmap === 'function'
-
-      if (canUseTrackProcessor) {
-        stopTickPulse = startPulseTimer(WORKER_TICK_MS, () => {
-          if (gen !== generation || !running) return
-          emitTick(clock())
-        })
-        const doc = (globalThis as { document?: Document }).document
-        if (doc !== undefined && typeof doc.addEventListener === 'function') {
-          const onVis = () => {
-            if (gen === generation && running && !isDocumentHidden()) {
-              forceUiEmit = true
-              emitTick(clock())
-            }
-          }
-          doc.addEventListener('visibilitychange', onVis)
-          removeVisibilityListener = () => { doc.removeEventListener('visibilitychange', onVis) }
-        }
-        void pumpTrackProcessor(ProcessorCtor, track, gen)
-        return { ok: true }
-      }
-
-      const videoEl = document.createElement('video') as VideoWithRvfc
-      videoEl.muted = true
-      videoEl.playsInline = true
-      videoEl.autoplay = true
-      videoEl.srcObject = acquired
-      video = videoEl
-
-      try {
-        await videoEl.play()
-      } catch {
-        // play() may resolve or reject depending on autoplay policy even for muted streams;
-        // if the stream is still active, frames arrive once metadata is ready.
-      }
-
-      if (gen !== generation || !running) {
-        return { ok: false, cancelled: true }
-      }
-
-      const stopRvfc = () => {
-        if (rvfcId !== null && typeof videoEl.cancelVideoFrameCallback === 'function') {
-          try { videoEl.cancelVideoFrameCallback(rvfcId) } catch { /* ignore */ }
-        }
-        rvfcId = null
-      }
-
-      const startRvfc = () => {
-        if (gen !== generation || !running || typeof videoEl.requestVideoFrameCallback !== 'function') return
-        if (rvfcId !== null) return
-        const onFrameCb = () => {
-          rvfcId = null
-          if (gen !== generation || !running || isDocumentHidden()) return
-          captureVideoFrame(clock())
-          if (gen === generation && running && !isDocumentHidden() && videoEl.requestVideoFrameCallback !== undefined) {
-            rvfcId = videoEl.requestVideoFrameCallback(onFrameCb)
-          }
-        }
-        rvfcId = videoEl.requestVideoFrameCallback(onFrameCb)
-      }
-
-      if (typeof videoEl.requestVideoFrameCallback === 'function' && !isDocumentHidden()) {
-        startRvfc()
-      } else {
-        pumpTimer = setInterval(() => {
-          if (gen !== generation || !running) return
-          captureVideoFrame(clock())
-        }, FALLBACK_CAPTURE_MS)
-      }
-
-      const doc = (globalThis as { document?: Document }).document
-      if (doc !== undefined && typeof doc.addEventListener === 'function') {
-        const onVis = () => {
-          if (gen !== generation || !running) return
-          if (isDocumentHidden()) {
-            stopRvfc()
-            if (pumpTimer === null) {
-              pumpTimer = setInterval(() => {
-                if (gen !== generation || !running) return
-                captureVideoFrame(clock())
-              }, FALLBACK_CAPTURE_MS)
-            }
-          } else {
-            forceUiEmit = true
-            if (typeof videoEl.requestVideoFrameCallback === 'function') {
-              if (pumpTimer !== null) {
-                clearInterval(pumpTimer)
-                pumpTimer = null
-              }
-              startRvfc()
-            }
-            emitTick(clock())
-          }
-        }
-        doc.addEventListener('visibilitychange', onVis)
-        removeVisibilityListener = () => { doc.removeEventListener('visibilitychange', onVis) }
-      }
-
-      // Keep smoother transitions advancing even when screen content is static.
-      stopTickPulse = startPulseTimer(WORKER_TICK_MS, () => {
+      track.addEventListener('mute', () => {
         if (gen !== generation || !running) return
-        if (isDocumentHidden() && typeof videoEl.requestVideoFrameCallback === 'function') {
-          captureVideoFrame(clock())
-        } else {
-          emitTick(clock())
-        }
+        options.onNeedsRepick?.('muted')
       })
+      track.addEventListener('unmute', () => {
+        if (gen !== generation || !running) return
+        options.onNeedsRepick?.(null)
+      })
+
+      const worker = openFrameWorker(track)
+      if (worker !== null) {
+        frameWorker = worker
+        const health = createFrameHealth()
+        worker.onmessage = (event: MessageEvent<{ type: string, rgba?: ArrayBuffer, message?: string }>) => {
+          if (gen !== generation || !running) return
+          if (event.data.type === 'frame' && event.data.rgba !== undefined) {
+            const rgba = new Uint8ClampedArray(event.data.rgba)
+            const now = clock()
+            pipeline.processRgba(rgba, now)
+            emitTick(now)
+            maybeSample(rgba, now)
+            const problem = health.observe(rgba, now)
+            if (problem !== null) options.onNeedsRepick?.(problem)
+            return
+          }
+          if (event.data.type === 'error') {
+            options.onError?.(event.data.message ?? 'Kare okunamadı.')
+          }
+        }
+      } else {
+        const canvas = document.createElement('canvas')
+        canvas.width = CAPTURE_GRID_W
+        canvas.height = CAPTURE_GRID_H
+        const context = canvas.getContext('2d', { willReadFrequently: true })
+        if (context === null) {
+          stopInternal(false)
+          return { ok: false, error: '2D canvas bağlamı oluşturulamadı.' }
+        }
+        const videoEl = document.createElement('video') as VideoWithRvfc
+        videoEl.muted = true
+        videoEl.playsInline = true
+        videoEl.autoplay = true
+        videoEl.srcObject = acquired
+        video = videoEl
+        ctx = context
+        try {
+          await videoEl.play()
+        } catch {
+          // A muted element can still reject play(); frames arrive with metadata.
+        }
+
+        if (gen !== generation || !running) {
+          return { ok: false, cancelled: true }
+        }
+
+        if (typeof videoEl.requestVideoFrameCallback === 'function') {
+          const onFrameCb = () => {
+            if (gen !== generation || !running) return
+            captureVideoFrame(clock())
+            if (gen === generation && running && videoEl.requestVideoFrameCallback !== undefined) {
+              rvfcId = videoEl.requestVideoFrameCallback(onFrameCb)
+            }
+          }
+          rvfcId = videoEl.requestVideoFrameCallback(onFrameCb)
+        } else {
+          pumpTimer = setInterval(() => {
+            if (gen !== generation || !running) return
+            captureVideoFrame(clock())
+          }, FALLBACK_CAPTURE_MS)
+        }
+      }
+
+      // The smoother still advances when the picture is still. This does not
+      // read pixels; the worker (or the fallback above) does that.
+      tickTimer = setInterval(() => {
+        if (gen !== generation || !running) return
+        emitTick(clock())
+      }, TICK_MS)
 
       return { ok: true }
     },

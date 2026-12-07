@@ -1,24 +1,11 @@
 /**
  * Fixed-window rate limiter, in process memory.
  *
- * Be clear about what this does and does not do, because the honest version is
- * more useful than a comforting one:
- *
- * - On Hostinger the app is ONE long-lived `next start` process, so this is a
- *   correct global limiter. It is exactly what @fastify/rate-limit was doing.
- * - On Vercel each function instance has its own memory, so the effective limit
- *   is `max` per instance, not per deployment. A determined attacker spread
- *   across instances gets a multiple of `max`.
- *
- * That is accepted rather than papered over, for a specific reason: the only
- * secret worth brute-forcing here is a licence key, and the real backstops are
- * the seat limit and revocation, both of which live in the database and are not
- * per-instance. A shared limiter would mean a network round trip to Redis on the
- * path of the very request it protects.
- *
- * When that trade stops being right - the moment there is real abuse - the swap
- * is this one function, backed by Upstash or Vercel's firewall. Nothing else in
- * the codebase knows how limiting is implemented.
+ * One Node process has one map, so `next start` is a process-wide limit. A
+ * host that runs several processes multiplies the budget by the process count.
+ * The remaining routes have no secret to brute-force; the limit only stops one
+ * client from pinning the process. Nothing else in the codebase knows how
+ * limiting is implemented.
  */
 
 interface Window {

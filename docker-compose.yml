@@ -1,0 +1,15 @@
+# One command: docker compose up --build
+#
+# Copy the server env file first: cp .env.example .env
+# Every variable has a default in the app, so an empty file also boots.
+# There is no database and no signing key. Profiles stay in the browser.
+
+services:
+  app:
+    build: .
+    ports:
+      - "3000:3000"
+    env_file:
+      - path: .env
+        required: false
+    restart: unless-stopped

@@ -1,5 +1,7 @@
 import type { ZodError } from 'zod'
 
+import { getContext } from '#lib/server'
+
 /**
  * Response helpers, so every endpoint answers in one shape.
  *
@@ -14,9 +16,8 @@ import type { ZodError } from 'zod'
  */
 
 const NO_STORE = {
-  // A licence response is specific to one machine and one moment. Next caches
-  // aggressively by default and a cached token would be a correctness bug, not
-  // just a stale read.
+  // Next caches aggressively by default. API responses here are live status,
+  // not documents, so a cache hit would be a stale read.
   'cache-control': 'no-store, max-age=0',
   'content-type': 'application/json; charset=utf-8'
 } as const
@@ -37,13 +38,6 @@ export function apiError (
   return json({ error: code, ...extra }, status, headers)
 }
 
-export function noContent (): Response {
-  return new Response(null, {
-    status: 204,
-    headers: { 'cache-control': 'no-store, max-age=0' }
-  })
-}
-
 /**
  * Turns a Zod failure into the 400 body.
  *
@@ -61,102 +55,117 @@ export function validationError (error: ZodError): Response {
   return json({ error: 'validation_failed', problems }, 400)
 }
 
-export const DEFAULT_MAX_BODY_BYTES = 8192
-export const PRESET_MAX_BODY_BYTES = 65536
+export interface ClientIpOptions {
+  /** Header the trusted proxy writes. Empty means do not trust any forwarded address. */
+  header: string
+  /**
+   * How many proxies on the right of the list are trusted. 1 takes the
+   * rightmost entry, which a single proxy appended and the client cannot set.
+   * The leftmost entry is the one a client can spoof.
+   */
+  hops: number
+}
 
 /**
- * Parses a JSON body with a strict byte cap without letting malformed input
- * become a 500.
+ * The client address from a configured proxy header.
  *
- * Fastify rejected bad JSON before a handler ran. Here `request.json()` throws,
- * and an unhandled throw in a route handler is a 500 - which would tell a client
- * author "the server is broken" when the truth is "your body is not JSON".
+ * The socket peer is the proxy, so the only client address is one the proxy
+ * wrote. Which header that is, and how many hops to count from the right, come
+ * from the environment (`CLIENT_IP_HEADER`, `CLIENT_IP_HOPS`). No platform
+ * header is special-cased.
  */
-export async function readJsonBody (
-  request: Request,
-  maxBytes: number = DEFAULT_MAX_BODY_BYTES
-): Promise<{ ok: true, value: unknown } | { ok: false, response: Response }> {
-  const contentLength = request.headers.get('content-length')
-  if (contentLength !== null) {
-    const declared = Number(contentLength)
-    if (Number.isFinite(declared) && declared > maxBytes) {
-      return { ok: false, response: apiError(413, 'payload_too_large') }
-    }
-  }
+export function clientIp (request: Request, options: ClientIpOptions): string {
+  const header = options.header.trim().toLowerCase()
+  if (header === '' || !Number.isInteger(options.hops) || options.hops < 1) return 'unknown'
+  const raw = request.headers.get(header)
+  if (raw === null) return 'unknown'
+  const parts = raw.split(',').map((part) => part.trim()).filter((part) => part.length > 0)
+  const index = parts.length - options.hops
+  if (index < 0 || index >= parts.length) return 'unknown'
+  return parts[index] ?? 'unknown'
+}
 
-  if (!request.body) {
-    return { ok: false, response: apiError(400, 'invalid_json') }
-  }
-
-  const reader = request.body.getReader()
-  const chunks: Uint8Array[] = []
-  let totalBytes = 0
-
+function configuredCorsOrigins (): readonly string[] {
   try {
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) break
-      totalBytes += value.byteLength
-      if (totalBytes > maxBytes) {
-        await reader.cancel().catch(() => {})
-        return { ok: false, response: apiError(413, 'payload_too_large') }
-      }
-      chunks.push(value)
-    }
+    return getContext().config.corsOrigins
   } catch {
-    return { ok: false, response: apiError(400, 'invalid_json') }
+    return []
   }
+}
 
-  const combined = new Uint8Array(totalBytes)
-  let offset = 0
-  for (const chunk of chunks) {
-    combined.set(chunk, offset)
-    offset += chunk.byteLength
+function appendVary (headers: Headers, token: string): void {
+  const existing = headers.get('vary')
+  if (existing === null || existing.trim() === '') {
+    headers.set('vary', token)
+    return
   }
-
-  try {
-    const text = new TextDecoder().decode(combined)
-    return { ok: true, value: JSON.parse(text) }
-  } catch {
-    return { ok: false, response: apiError(400, 'invalid_json') }
+  const parts = existing.split(',').map((item) => item.trim().toLowerCase())
+  if (!parts.includes(token.toLowerCase())) {
+    headers.append('vary', token)
   }
 }
 
 /**
- * The client address.
- *
- * TLS terminates in front of the app on both hosts, so the socket address is a
- * proxy and only a trusted proxy header carries the real client. We ignore
- * client-spoofable x-forwarded-for leftmost entries and prefer platform-set
- * headers (`x-vercel-forwarded-for`, `x-real-ip`).
+ * Applies explicit CORS allowlist headers when `CORS_ORIGINS` is configured.
+ * Empty allowlist remains same-origin; `*` is never emitted.
  */
-export function clientIp (request: Request): string {
-  const vercelIp = request.headers.get('x-vercel-forwarded-for')?.split(',')[0]?.trim()
-  if (vercelIp) return vercelIp
-  const realIp = request.headers.get('x-real-ip')?.trim()
-  if (realIp) return realIp
-  return 'unknown'
+export function applyCorsHeaders (
+  request: Request | undefined,
+  response: Response,
+  allowedOrigins: readonly string[] = configuredCorsOrigins()
+): Response {
+  if (allowedOrigins.length === 0) return response
+
+  appendVary(response.headers, 'Origin')
+  const origin = request?.headers.get('origin')
+  if (origin !== null && origin !== undefined && origin !== '*' && allowedOrigins.includes(origin)) {
+    response.headers.set('access-control-allow-origin', origin)
+  }
+  return response
+}
+
+/**
+ * Handles CORS preflight (`OPTIONS`) requests using the configured allowlist.
+ */
+export function corsPreflight (
+  request: Request,
+  methods = 'GET, HEAD, OPTIONS',
+  allowedOrigins: readonly string[] = configuredCorsOrigins()
+): Response {
+  const headers = new Headers({
+    'cache-control': 'no-store, max-age=0',
+    vary: 'Origin'
+  })
+  const origin = request.headers.get('origin')
+  if (origin !== null && origin !== '*' && allowedOrigins.includes(origin)) {
+    headers.set('access-control-allow-origin', origin)
+    headers.set('access-control-allow-methods', methods)
+    headers.set('access-control-allow-headers', 'Content-Type, Accept')
+    headers.set('access-control-max-age', '600')
+  }
+  return new Response(null, { status: 204, headers })
 }
 
 /**
  * Wraps a handler so an unexpected throw becomes a logged 500 with an opaque
- * body, never a stack trace on the wire.
+ * body, never a stack trace on the wire, and applies configured CORS headers.
  */
-export function withErrorHandling<C> (
+export function withErrorHandling<C = unknown> (
   handler: (request: Request, context: C) => Promise<Response>
 ) {
-  return async (request: Request, context: C): Promise<Response> => {
+  return async (request?: Request, context?: C): Promise<Response> => {
     try {
-      return await handler(request, context)
+      const response = await handler(request as Request, context as C)
+      return applyCorsHeaders(request, response)
     } catch (error) {
       console.error(JSON.stringify({
         level: 'error',
         msg: 'request failed',
-        url: request.url,
-        method: request.method,
+        url: request?.url ?? 'unknown',
+        method: request?.method ?? 'unknown',
         err: error instanceof Error ? { message: error.message, stack: error.stack } : String(error)
       }))
-      return apiError(500, 'internal_error')
+      return applyCorsHeaders(request, apiError(500, 'internal_error'))
     }
   }
 }

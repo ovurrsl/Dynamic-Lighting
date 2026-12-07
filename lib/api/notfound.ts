@@ -1,4 +1,4 @@
-import { apiError } from '#lib/http'
+import { apiError, withErrorHandling } from '#lib/http'
 
 /**
  * JSON 404 for anything under /v1/ that no real route matched.
@@ -8,4 +8,4 @@ import { apiError } from '#lib/http'
  * had this as a `setNotFoundHandler` that checked for the /v1/ prefix, and there
  * is a test asserting it - the behaviour is deliberate, not incidental.
  */
-export const notFound = async (): Promise<Response> => apiError(404, 'not_found')
+export const notFound = withErrorHandling(async (): Promise<Response> => apiError(404, 'not_found'))

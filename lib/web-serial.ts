@@ -1,7 +1,7 @@
 import { resolveLayout, type EngineConfig } from '#lib/engine/config'
 import { createColorOrder } from '#lib/engine/order'
 import { HEADER_SIZE, encodeAfx, frameSize } from '#lib/engine/protocol'
-import { createSerialWriter, type SerialWriter } from '#lib/engine/serial'
+import { REFERENCE_STRIP_SHOW_MS, createSerialWriter, type SerialWriter } from '#lib/engine/serial'
 import { allocLedColors } from '#lib/engine/types'
 import { encodeLinear16 } from '#lib/light'
 
@@ -171,6 +171,8 @@ export function createDirectSerialLink (): DirectSerialLink {
       writer = createSerialWriter(
         { write: (bytes) => w.write(bytes) },
         {
+          baudRate: SERIAL_BAUD_RATE,
+          minIntervalMs: REFERENCE_STRIP_SHOW_MS,
           onError: (err) => {
             if (gen !== generation) return
             error = describeSerialError(err)

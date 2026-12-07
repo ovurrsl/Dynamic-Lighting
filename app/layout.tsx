@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from 'next'
+import { headers } from 'next/headers'
 
 import { SiteFooter } from '#components/SiteFooter'
 import { WebMcpTools } from '#components/WebMcpTools'
@@ -46,13 +47,16 @@ const HOMEPAGE_JSON_LD = JSON.stringify(buildHomepageJsonLd()).replace(/</g, '\\
  * prefers-color-scheme on their own. An RGB control panel is used in a dim room,
  * so light-by-default would be the wrong first impression.
  */
-export default function RootLayout ({ children }: { children: React.ReactNode }) {
+export default async function RootLayout ({ children }: { children: React.ReactNode }) {
+  const nonce = (await headers()).get('x-nonce') ?? undefined
+
   return (
     <html lang="tr" className="dark" data-theme="dark">
       <body className="bg-background text-foreground">
         <script
-          type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: HOMEPAGE_JSON_LD }}
+          nonce={nonce}
+          type="application/ld+json"
         />
         <WebMcpTools />
         <div className="flex min-h-dvh flex-col">

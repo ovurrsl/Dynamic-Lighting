@@ -1,0 +1,18 @@
+---
+trigger: always_on
+---
+
+<!-- GENERATED from agents/ — edit there, run npm run agents:sync -->
+# AmbiFlux
+
+Next.js 16, React 19, HeroUI v3, Tailwind 4, Zod. The app is free; there is no licence database. Read `README.md` before inventing a second architecture.
+
+- This Next.js is not the one you remember. Before using a Next API, read the matching guide in `node_modules/next/dist/docs/` and heed deprecation notices.
+- HeroUI v2 patterns are wrong here (no `HeroUIProvider`, no flat props, no Tailwind v3 theme package). Visual contract: `DESIGN.md`. Component map: the HeroUI index in `AGENTS.md`. Fetch the component doc before writing UI.
+- HTTP logic lives in `lib/api/`. Each `app/**/route.ts` is a three-line adapter: URL, `runtime`, method. Do not move handler logic into the route file.
+- `lib/engine/` is pure TypeScript. No DOM, `window`, or `chrome`.
+- The control panel copy is Turkish, sentence case. Keep new UI strings in Turkish.
+- Dark is the default first paint (`class="dark"` and `data-theme="dark"` on `<html>` in `app/layout.tsx`). Do not flip the app to light-by-default.
+- Do not add third-party MCP servers or skills for Vercel, Next.js, React, or Tailwind. Official-only rule: `docs/tooling.md`.
+- Never commit secrets. `.env` stays in the host environment. MCP config may reference `${env:NAME}` and must not contain token values. The app has no licence signing key.
+- Cursor setup for this repo: `docs/cursor.md`.

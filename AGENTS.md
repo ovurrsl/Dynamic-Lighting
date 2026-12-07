@@ -1,3 +1,5 @@
+<!-- GENERATED from agents/ — edit there, run npm run agents:sync -->
+
 <!-- BEGIN:nextjs-agent-rules -->
 
 ## This is NOT the Next.js you know
@@ -21,3 +23,20 @@ Follow [DESIGN.md](./DESIGN.md) for all visual and interaction decisions.
 Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
 
 <!-- END:nextjs-agent-upgrade -->
+
+## Rules
+- `agents/rules/ambiflux.md`
+- `agents/rules/antigravity-inbox.md`
+- `agents/rules/api.md`
+- `agents/rules/design.md`
+- `agents/rules/engine.md`
+- `agents/rules/extension.md`
+
+## Skills
+- `agents/skills/ambiflux-review/SKILL.md`
+- `agents/skills/design-hero/SKILL.md`
+- `agents/skills/engine/SKILL.md`
+- `agents/skills/extension-build/SKILL.md`
+- `agents/skills/firmware/SKILL.md`
+- `agents/skills/heroui-react/SKILL.md`
+- `agents/skills/heroui-theming/SKILL.md`

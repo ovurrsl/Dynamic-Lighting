@@ -2,7 +2,7 @@ import { APP_VERSION } from '#data/version'
 
 export const SITE_URL = (
   process.env.NEXT_PUBLIC_SITE_URL?.trim() ||
-  'https://amazing-honeydew-lapwing-20.hostingersite.com'
+  'http://localhost:3000'
 ).replace(/\/+$/, '')
 
 export const SITE_NAME = 'AmbiFlux'
@@ -151,9 +151,8 @@ export function buildLlmsTxt (siteUrl = SITE_URL): string {
     '',
     '## API',
     '',
-    `- \`${siteUrl}/v1/version\`: Sunucu ve protokol sürümü.`,
-    `- \`${siteUrl}/v1/licence/*\`: Ed25519 tabanlı cihaz aktivasyonu ve lisans yenileme uç noktaları.`,
-    `- \`${siteUrl}/v1/presets/*\`: Bulut profil kaydetme, listeleme ve silme uç noktaları.`,
+    `- \`${siteUrl}/v1/version\`: Uygulama ve protokol sürümü.`,
+    `- \`${siteUrl}/v1/updates/manifest\`: Güncelleme bildirim manifesti.`,
     '',
     '## Contact & Source',
     '',
@@ -276,7 +275,7 @@ export function buildPageMarkdown (
         '- **Canlı Kontrol Paneli:** Sabit renk, parlaklık, kenar örneklemesi ve doğrusal 16-bit sRGB düzeltmesi.',
         '- **Tarayıcı ve Chrome Eklentisi Yakalaması:** `MediaStreamTrackProcessor` + `OffscreenCanvas` ile düşük gecikmeli ekran renk çıkarımı ve arka plan sekme kararlılığı.',
         '- **Doğrudan Web Serial & AFX Protokolü:** Arduino Nano R4 ve ESP32-S3 cihazlarına yüksek hızlı kare iletimi.',
-        '- **Bulut Profilleri ve Lisans Yönetimi:** Ed25519 imzalı cihaz yetkilendirme ve profil eşitleme.',
+        '- **Yerel Profiller ve Ücretsiz Kullanım:** Hesap, lisans veya veritabanı gerektirmez; ayarlar yalnızca tarayıcıdaki `localStorage` alanında saklanır.',
         '',
         '## Bağlantılar',
         '',
@@ -299,7 +298,7 @@ export function buildPageMarkdown (
         '',
         '## Mimari Bileşenleri',
         '',
-        '- **Next.js Kontrol Düzlemi:** Lisans doğrulama, profil depolama ve tarayıcı içi kontrol paneli.',
+        '- **Next.js Kontrol Düzlemi:** Ücretsiz tarayıcı içi kontrol paneli ve yerel profil depolama.',
         '- **Motor (`lib/engine`):** Yerleşim, kenar örnekleme, renk düzeltme, zamansal yumuşatma ve AFX çerçeve kodlaması.',
         '- **Chrome MV3 Eklentisi:** Chromium sekme kısıtlamasını aşmak için offscreen document üzerinde sürekli yakalama.',
         '- **Donanım Protokolü:** Arduino ve ESP32-S3 uyumlu yüksek hızlı seri iletişim.',
@@ -342,7 +341,8 @@ export function buildPageMarkdown (
         '## Yerel Ekran Yakalama ve Gizlilik',
         '',
         '- Ekran yakalama kareleri yalnızca tarayıcınızda veya Chrome eklentisinde yerel olarak işlenir; renk örnekleri sunucuya yüklenmez.',
-        '- Yalnızca isteğe bağlı lisans aktivasyonu ve kayıtlı bulut profilleri `/v1/` API uç noktalarına iletilir.',
+        '- Uygulama ücretsizdir; kullanıcı hesabı, lisans anahtarı veya harici veritabanı kullanılmaz.',
+        '- Kaydedilen monitör yerleşimi ve kalibrasyon profilleri yalnızca tarayıcınızın `localStorage` alanında tutulur.',
         '',
         '## İletişim',
         '',

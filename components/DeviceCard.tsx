@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Alert, Button, Card, Surface } from '@heroui/react'
 
+import type { BrowserCapabilities } from '#lib/capabilities'
+import { canStartCaptureOwner } from '#lib/capture-ownership'
 import { fetchStatus, probeExtension, startExtensionCapture, stopEngine, type ExtensionProbe } from '#lib/extension-client'
 import type { EngineState, EngineStats } from '#lib/extension/messages'
 import type { DirectSerialSnapshot } from '#lib/web-serial'
@@ -46,6 +48,7 @@ export function DeviceCard ({
   onDisconnectSerial,
   browserCaptureRunning = false,
   browserCaptureSupported = false,
+  capabilities = null,
   onToggleBrowserCapture,
   onExtensionCaptureStarted
 }: {
@@ -55,6 +58,7 @@ export function DeviceCard ({
   onDisconnectSerial?: () => void
   browserCaptureRunning?: boolean
   browserCaptureSupported?: boolean
+  capabilities?: BrowserCapabilities | null
   onToggleBrowserCapture?: () => void
   onExtensionCaptureStarted?: () => void
 } = {}) {
@@ -164,6 +168,14 @@ export function DeviceCard ({
 
   const handleStartExtension = useCallback(async () => {
     setActionError(null)
+    const ownership = canStartCaptureOwner(
+      { pageActive: browserCaptureRunning, extensionActive: state === 'running' || state === 'starting' },
+      'extension'
+    )
+    if (!ownership.ok) {
+      setActionError(ownership.message)
+      return
+    }
     setIsStartingExt(true)
     const result = await startExtensionCapture()
     if (!mountedRef.current) return
@@ -176,7 +188,7 @@ export function DeviceCard ({
     if (!result.cancelled) {
       setActionError(result.error ?? 'Eklenti ekran yakalamayı başlatamadı.')
     }
-  }, [onExtensionCaptureStarted])
+  }, [browserCaptureRunning, onExtensionCaptureStarted, state])
 
   const handleStop = useCallback(async () => {
     setActionError(null)
@@ -189,6 +201,12 @@ export function DeviceCard ({
     }
   }, [])
 
+  const extensionActive = probe?.available === true && (state === 'running' || state === 'starting')
+  const touchSized = capabilities?.isTouchPreferred === true
+  const btnSize = touchSized ? 'md' : 'sm'
+  const btnTouchClass = touchSized ? 'min-h-11' : undefined
+  const hideUsbConnect = capabilities !== null && !capabilities.webSerial && !directSerial?.connected
+  const hideBrowserCapture = capabilities !== null && !capabilities.displayMedia && !browserCaptureRunning
   const displayVersion = version !== '' ? version : (probe?.available ? probe.version : '')
 
   return (
@@ -235,8 +253,10 @@ export function DeviceCard ({
               <span className="text-xs text-muted">eklenti v{displayVersion}</span>
               {state !== 'running' && (
                 <Button
+                  className={btnTouchClass}
+                  isDisabled={browserCaptureRunning}
                   isPending={isStartingExt}
-                  size="sm"
+                  size={btnSize}
                   variant="primary"
                   onPress={() => { void handleStartExtension() }}
                 >
@@ -330,10 +350,11 @@ export function DeviceCard ({
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                {onToggleBrowserCapture !== undefined && (
+                {onToggleBrowserCapture !== undefined && !hideBrowserCapture && (
                   <Button
-                    isDisabled={!browserCaptureRunning && !browserCaptureSupported}
-                    size="sm"
+                    className={btnTouchClass}
+                    isDisabled={!browserCaptureRunning && (!browserCaptureSupported || extensionActive)}
+                    size={btnSize}
                     variant={browserCaptureRunning ? 'danger-soft' : 'secondary'}
                     onPress={onToggleBrowserCapture}
                   >
@@ -343,24 +364,26 @@ export function DeviceCard ({
                 {directSerial.connected
                   ? (
                     <Button
-                      size="sm"
+                      className={btnTouchClass}
+                      size={btnSize}
                       variant="secondary"
                       onPress={() => onDisconnectSerial?.()}
                     >
                       Bağlantıyı kes
                     </Button>
                     )
-                  : (
+                  : (!hideUsbConnect && (
                     <Button
+                      className={btnTouchClass}
                       isDisabled={!directSerial.supported}
                       isPending={directSerial.connecting}
-                      size="sm"
+                      size={btnSize}
                       variant="primary"
                       onPress={() => onConnectSerial?.(true)}
                     >
                       Arduino Bağla (USB)
                     </Button>
-                    )}
+                    ))}
               </div>
             </div>
 

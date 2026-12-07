@@ -64,6 +64,7 @@ describe('browser-capture', () => {
   const originalMstp = Object.getOwnPropertyDescriptor(globalThis, 'MediaStreamTrackProcessor')
   const originalCreateImageBitmap = Object.getOwnPropertyDescriptor(globalThis, 'createImageBitmap')
   const originalOffscreenCanvas = Object.getOwnPropertyDescriptor(globalThis, 'OffscreenCanvas')
+  const originalWorker = Object.getOwnPropertyDescriptor(globalThis, 'Worker')
 
   const restoreGlobal = (key: string, desc: PropertyDescriptor | undefined) => {
     if (desc !== undefined) {
@@ -79,6 +80,7 @@ describe('browser-capture', () => {
     restoreGlobal('MediaStreamTrackProcessor', originalMstp)
     restoreGlobal('createImageBitmap', originalCreateImageBitmap)
     restoreGlobal('OffscreenCanvas', originalOffscreenCanvas)
+    restoreGlobal('Worker', originalWorker)
   })
 
   it('detects getDisplayMedia support safely across SSR and browsers', () => {
@@ -146,7 +148,7 @@ describe('browser-capture', () => {
   })
 
   it('maps top and bottom screen regions to top and bottom LEDs', () => {
-    let now = 0
+    const now = 0
     const config: EngineConfig = {
       layout: {
         kind: 'classic',
@@ -279,67 +281,38 @@ describe('browser-capture', () => {
     }
   })
 
-  it('pumps MediaStreamTrackProcessor frames and emits wire frames even when tab is hidden', async () => {
-    let frameClosed = false
-    let bitmapClosed = false
-    let readerCancelled = false
+  it('reads MediaStreamTrackProcessor frames in a worker while the tab is hidden', async () => {
     let trackStopped = false
-    let delivered = false
-
+    let workerTerminated = false
+    let postedReadable = false
     const wireFrames: Uint8Array[] = []
     const uiFrames: string[] = []
+    const posted: { handler: ((event: MessageEvent) => void) | null } = { handler: null }
 
     Object.defineProperty(globalThis, 'document', {
-      value: {
-        hidden: true,
-        addEventListener: () => {},
-        removeEventListener: () => {}
-      },
+      value: { hidden: true },
       configurable: true
     })
-
     Object.defineProperty(globalThis, 'OffscreenCanvas', {
-      value: class MockOffscreenCanvas {
-        getContext () {
-          return {
-            drawImage: () => {},
-            getImageData: () => ({ data: makeSolidRgba(0, 255, 0) })
-          }
-        }
-      },
+      value: class MockOffscreenCanvas {},
       configurable: true
     })
-
-    Object.defineProperty(globalThis, 'createImageBitmap', {
-      value: async () => ({
-        close: () => { bitmapClosed = true }
-      }),
-      configurable: true
-    })
-
-    let resolvePendingRead: ((res: { done: true; value: undefined }) => void) | null = null
     Object.defineProperty(globalThis, 'MediaStreamTrackProcessor', {
       value: class MockTrackProcessor {
-        readonly readable = {
-          getReader: () => ({
-            read: () => {
-              if (!delivered) {
-                delivered = true
-                return Promise.resolve({
-                  done: false,
-                  value: { close: () => { frameClosed = true } }
-                })
-              }
-              return new Promise<{ done: true; value: undefined }>((resolve) => {
-                resolvePendingRead = resolve
-              })
-            },
-            cancel: async () => {
-              readerCancelled = true
-              resolvePendingRead?.({ done: true, value: undefined })
-            },
-            releaseLock: () => {}
-          })
+        readonly readable = {}
+      },
+      configurable: true
+    })
+    Object.defineProperty(globalThis, 'Worker', {
+      value: class MockWorker {
+        set onmessage (handler: ((event: MessageEvent) => void) | null) {
+          posted.handler = handler
+        }
+        postMessage (message: { readable?: unknown }) {
+          postedReadable = message.readable !== undefined
+        }
+        terminate () {
+          workerTerminated = true
         }
       },
       configurable: true
@@ -385,26 +358,19 @@ describe('browser-capture', () => {
 
     const started = await capture.start()
     assert.equal(started.ok, true)
-
-    await new Promise((resolve) => setTimeout(resolve, 40))
-
-    assert.equal(frameClosed, true)
-    assert.equal(bitmapClosed, true)
+    assert.equal(postedReadable, true)
+    posted.handler?.({ data: { type: 'frame', rgba: makeSolidRgba(0, 255, 0).buffer } } as MessageEvent)
     assert.ok(wireFrames.length >= 1)
-    // UI preview callbacks are skipped while hidden, while USB wire frames still emit.
     assert.equal(uiFrames.length, 0)
-
-    const { view } = decodeAfxWire(wireFrames[0] as Uint8Array)
+    const { view } = decodeAfxWire(wireFrames[wireFrames.length - 1] as Uint8Array)
     assert.equal(view.getUint16(0, false), 0)
     assert.equal(view.getUint16(2, false), 65535)
     assert.equal(view.getUint16(4, false), 0)
 
     capture.stop()
     assert.equal(capture.isRunning(), false)
-    assert.equal(readerCancelled, true)
+    assert.equal(workerTerminated, true)
     assert.equal(trackStopped, true)
-    // Stop still emits blackout wire frame + blackout UI reset.
-    assert.ok(wireFrames.length >= 2)
     assert.equal(uiFrames[uiFrames.length - 1], '000000000000')
   })
 })

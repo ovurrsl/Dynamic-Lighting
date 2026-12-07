@@ -13,24 +13,27 @@ export const metadata: Metadata = {
 
 export default function ContactPage () {
   return (
-    <main className="mx-auto flex max-w-3xl flex-col gap-6 p-6">
-      <div className="flex items-center justify-between gap-4">
-        <Link
-          className="text-sm text-muted underline-offset-4 hover:text-foreground hover:underline"
-          href="/"
-        >
-          ← Kontrol Paneline Dön
-        </Link>
+    <>
+      <header className="mx-auto flex w-full max-w-3xl items-center justify-between gap-4 px-6 pt-6">
+        <nav aria-label="Sayfa gezintisi">
+          <Link
+            className="inline-flex min-h-11 items-center text-sm text-muted underline-offset-4 hover:text-foreground hover:underline"
+            href="/"
+          >
+            ← Kontrol Paneline Dön
+          </Link>
+        </nav>
         <span className="text-xs text-muted">{SITE_NAME}</span>
-      </div>
-
-      <header className="flex flex-col gap-2">
-        <h1 className="text-2xl font-semibold">İletişim</h1>
-        <p className="text-sm leading-relaxed text-muted">
-          Donanım uyumluluğu, lisans aktivasyonu, hata bildirimleri veya güvenlik geri bildirimleri
-          için aşağıdaki kanallardan ulaşabilirsiniz.
-        </p>
       </header>
+
+      <main className="mx-auto flex w-full max-w-3xl flex-col gap-6 p-6">
+        <div className="flex flex-col gap-2">
+          <h1 className="text-2xl font-semibold">İletişim</h1>
+          <p className="text-sm leading-relaxed text-muted">
+            Donanım uyumluluğu, ekran yakalama, hata bildirimleri veya güvenlik geri bildirimleri
+            için aşağıdaki kanallardan ulaşabilirsiniz.
+          </p>
+        </div>
 
       <section className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-6 text-surface-foreground">
         <div className="flex flex-col gap-1">
@@ -67,6 +70,7 @@ export default function ContactPage () {
           </a>
         </div>
       </section>
-    </main>
+      </main>
+    </>
   )
 }

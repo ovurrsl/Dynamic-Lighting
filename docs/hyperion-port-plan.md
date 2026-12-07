@@ -100,7 +100,7 @@ Zorluk = bizim kod tabanımıza ekleme maliyeti, Hyperion'daki karmaşıklık de
 ### Kademe 0 — elimizde olanlar
 
 Bu oturumda yapıldı: Ed25519 lisans, profil CRUD, HeroUI paneli, `lib/light.ts`
-(sRGB↔doğrusal, 16-bit BE `Afx` yükü), Supabase şeması.
+(sRGB↔doğrusal, 16-bit BE `Afx` yükü).
 
 ### Kademe 1 — saf fonksiyonlar, bağımlılık yok (birkaç gün, en yüksek getiri)
 
@@ -451,8 +451,10 @@ wind-up yok.
 
 **Bu bizim için önemli bir karar noktası.** Planımızda dither firmware'de
 (sigma-delta). Hyperion host'ta yapıyor. İkisi birbirini dışlamıyor ama **ikisi
-birden yapılırsa çift dither olur.** Karar: firmware 16-bit alıyorsa dither
-orada; 8-bit `Afx`/AWA yolunda host tarafında.
+birden yapılırsa çift dither olur.** Karar: `Afx` 16-bit değeri firmware
+`stepDither16` ile 8-bite indirir (`lib/engine/dither.ts` içindeki
+`stepTemporalDither16` ile aynı hesap). Host bu yolda dither etmez; dither
+kapalıyken değeri `k * 257` tam adımına oturtur, firmware residual'ı sıfır kalır.
 
 Decay modunda iki **bağımsız saat** var: ortalama `interpolationRate`'te yeniden
 hesaplanıyor, kare `updateFrequency`'de gönderiliyor. Dither açıkken kuantalama

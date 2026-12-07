@@ -15,6 +15,15 @@ import { FrameParser, type ParserStats } from '#lib/engine/protocol'
  * with the device's latch-time gate (plan section 10, "three rate limiters in
  * series"); this is the one gate we keep, and it is a drop, not a wait.
  *
+ * That gate is not the device. `write()` resolves when the OS accepts the
+ * bytes, which at 921600 is almost immediate for a 657-byte frame, so a 120 Hz
+ * (or the offscreen 4 ms tick) keeps filling the UART. A 108-LED Afx frame
+ * takes about 7.1 ms on the wire and `strip.show()` takes about 3.3 ms. Pass
+ * `baudRate` and optionally `minIntervalMs` (the reference strip uses
+ * {@link REFERENCE_STRIP_SHOW_MS}) and a frame that arrives early is counted
+ * in `paced` and dropped. Loopback stays unpaced: there is no UART to overrun.
+ * The effective gap is the max of the frame's 8N1 wire time and `minIntervalMs`.
+ *
  * The writer copies the frame into a buffer it owns before handing it to the
  * sink, so the caller may overwrite its own buffer the moment `send` returns.
  * Web Serial reads the chunk asynchronously, after `write()` has returned, and
@@ -30,9 +39,43 @@ export interface SerialSink {
   write (bytes: Uint8Array): Promise<void>
 }
 
+/**
+ * `strip.show()` for the 108-LED WS2812B reference strip, in milliseconds,
+ * rounded up from the ~3.3 ms the firmware measures. A floor under the
+ * per-frame wire time: a short frame still waits out the latch.
+ */
+export const REFERENCE_STRIP_SHOW_MS = 4
+
+/**
+ * Milliseconds to shift `byteLength` bytes at `baudRate` 8N1 (10 bit times
+ * per byte). A 108-LED Afx frame (657 bytes) at 921600 is about 7.13 ms.
+ */
+export function serialWireTimeMs (byteLength: number, baudRate: number): number {
+  if (!Number.isFinite(byteLength) || byteLength < 0) {
+    throw new RangeError(`serialWireTimeMs: byteLength must be a non-negative finite number, got ${String(byteLength)}`)
+  }
+  if (!Number.isFinite(baudRate) || baudRate <= 0) {
+    throw new RangeError(`serialWireTimeMs: baudRate must be a positive finite number, got ${String(baudRate)}`)
+  }
+  return (byteLength * 10 * 1000) / baudRate
+}
+
 export interface SerialWriterOptions {
   /** Called with the rejection when a write fails; the writer itself carries on. */
   onError?: (error: unknown) => void
+  /**
+   * Device baud. When greater than 0, a frame is not written until the
+   * previous accepted frame's 8N1 wire time has elapsed. 0 (the default)
+   * leaves pacing off, which is what loopback wants.
+   */
+  baudRate?: number
+  /**
+   * Extra minimum gap between accepted frames, in milliseconds. Combined with
+   * the wire time as a max, so the slower of the UART and `show()` wins.
+   */
+  minIntervalMs?: number
+  /** Clock for the pace. Defaults to `performance.now`. */
+  now?: () => number
 }
 
 export interface SerialWriterStats {
@@ -40,6 +83,8 @@ export interface SerialWriterStats {
   written: number
   /** Frames dropped because a write was in flight. Healthy is 0. */
   dropped: number
+  /** Frames dropped because the wire-time / show() pace had not elapsed. */
+  paced: number
   /** Writes that rejected. */
   errors: number
   /** Bytes of the frames whose write resolved. */
@@ -61,18 +106,42 @@ export interface SerialWriter {
 
 export function createSerialWriter (sink: SerialSink, options: SerialWriterOptions = {}): SerialWriter {
   const onError = options.onError
+  const baudRate = options.baudRate ?? 0
+  const minIntervalMs = options.minIntervalMs ?? 0
+  if (!Number.isFinite(baudRate) || baudRate < 0) {
+    throw new RangeError(`createSerialWriter: baudRate must be a non-negative finite number, got ${String(baudRate)}`)
+  }
+  if (!Number.isFinite(minIntervalMs) || minIntervalMs < 0) {
+    throw new RangeError(`createSerialWriter: minIntervalMs must be a non-negative finite number, got ${String(minIntervalMs)}`)
+  }
+  const pacing = baudRate > 0 || minIntervalMs > 0
+  const now = options.now ?? (() => performance.now())
   let owned = new Uint8Array(0)
   let inFlight: Promise<void> | null = null
   let written = 0
   let dropped = 0
+  let paced = 0
   let errors = 0
   let bytes = 0
+  let nextAllowed = Number.NEGATIVE_INFINITY
 
   return {
     send (frame: Uint8Array): boolean {
       if (inFlight !== null) {
         dropped++
         return false
+      }
+      if (pacing) {
+        const t = now()
+        // A clock that jumps backwards would otherwise pace for a long time.
+        if (t < nextAllowed && nextAllowed - t > 60_000) nextAllowed = t
+        if (t < nextAllowed) {
+          paced++
+          return false
+        }
+        const wireMs = baudRate > 0 ? serialWireTimeMs(frame.length, baudRate) : 0
+        const gap = wireMs > minIntervalMs ? wireMs : minIntervalMs
+        nextAllowed = t + gap
       }
       if (owned.length !== frame.length) owned = new Uint8Array(frame.length)
       owned.set(frame)
@@ -99,7 +168,7 @@ export function createSerialWriter (sink: SerialSink, options: SerialWriterOptio
       return true
     },
     stats (): SerialWriterStats {
-      return { written, dropped, errors, bytes, inFlight: inFlight !== null }
+      return { written, dropped, paced, errors, bytes, inFlight: inFlight !== null }
     },
     idle (): Promise<void> {
       return inFlight ?? Promise.resolve()

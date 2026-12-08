@@ -6,6 +6,7 @@ metadata:
   version: "1.0.0"
 ---
 
+<!-- GENERATED from agents/ — edit there, run npm run agents:sync -->
 # HeroUI v3 Theming Guide
 
 HeroUI's look lives entirely in `@heroui/styles`: plain CSS made of **theme tokens** and **BEM component classes** in cascade layers. `@heroui/react` only adds behavior and puts those class names on the DOM. So everything visual can be changed globally with CSS — no component wrappers, no forks, no JavaScript — and the same CSS works on any framework or plain HTML.

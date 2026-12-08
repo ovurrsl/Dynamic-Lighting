@@ -73,6 +73,33 @@ function walk (dir, out = []) {
   return out
 }
 
+// Every agent gets the same skills: Cursor, Antigravity, Claude Code, Grok Build.
+const SKILL_DIRS = ['.cursor/skills', '.agents/skills', '.claude/skills', '.grok/skills']
+// Directories this script owns entirely; a sync clears them first so a skill
+// or rule removed from agents/ disappears everywhere.
+const GENERATED_DIRS = ['.cursor/rules', '.agents/rules', '.grok/rules', ...SKILL_DIRS]
+
+/**
+ * One server list, three dialects. Claude Code (and Grok Build, which reads
+ * Claude's .mcp.json) takes `type` + `url`; Cursor takes a bare `url`;
+ * Antigravity takes `serverUrl`. stdio entries are the same everywhere.
+ */
+export function mcpJson (servers, dialect) {
+  const out = {}
+  for (const [name, server] of Object.entries(servers)) {
+    if (server.type !== 'http') {
+      out[name] = server
+    } else if (dialect === 'claude') {
+      out[name] = { type: 'http', url: server.url }
+    } else if (dialect === 'cursor') {
+      out[name] = { url: server.url }
+    } else {
+      out[name] = { serverUrl: server.url }
+    }
+  }
+  return JSON.stringify({ mcpServers: out }, null, 2) + '\n'
+}
+
 export function buildTree () {
   const files = new Map()
   const rulesDir = join(root, 'agents/rules')
@@ -91,6 +118,9 @@ export function buildTree () {
     files.set(join(root, '.cursor/rules', `${base}.mdc`), withBanner(cursorFront, body))
     const anti = antigravityFrontmatter(meta)
     files.set(join(root, '.agents/rules', `${base}.md`), withBanner(yaml(anti), body))
+    // Grok Build reads every *.md in .grok/rules/ and strips frontmatter, so
+    // the body is enough.
+    files.set(join(root, '.grok/rules', `${base}.md`), withBanner('', body))
   }
 
   for (const name of skillNames) {
@@ -98,7 +128,7 @@ export function buildTree () {
     for (const file of walk(src)) {
       const rel = relative(src, file)
       const text = readFileSync(file)
-      for (const destRoot of [join(root, '.cursor/skills', name), join(root, '.agents/skills', name)]) {
+      for (const destRoot of SKILL_DIRS.map((dir) => join(root, dir, name))) {
         const dest = join(destRoot, rel)
         if (rel === 'SKILL.md') {
           files.set(dest, injectBanner(text.toString('utf8')))
@@ -109,9 +139,10 @@ export function buildTree () {
     }
   }
 
-  const mcp = readFileSync(join(root, 'agents/mcp/servers.json'), 'utf8').replace(/\r\n/g, '\n').trim() + '\n'
-  files.set(join(root, '.cursor/mcp.json'), mcp)
-  files.set(join(root, '.agents/mcp_config.json'), mcp)
+  const servers = JSON.parse(readFileSync(join(root, 'agents/mcp/servers.json'), 'utf8')).mcpServers
+  files.set(join(root, '.mcp.json'), mcpJson(servers, 'claude'))
+  files.set(join(root, '.cursor/mcp.json'), mcpJson(servers, 'cursor'))
+  files.set(join(root, '.agents/mcp_config.json'), mcpJson(servers, 'antigravity'))
 
   const base = readFileSync(join(root, 'agents/AGENTS.base.md'), 'utf8').replace(/\r\n/g, '\n')
   const index = [
@@ -130,10 +161,7 @@ export function buildTree () {
 }
 
 function writeTree (files) {
-  const cursorRules = join(root, '.cursor/rules')
-  const agentRules = join(root, '.agents/rules')
-  rmSync(cursorRules, { recursive: true, force: true })
-  rmSync(agentRules, { recursive: true, force: true })
+  for (const dir of GENERATED_DIRS) rmSync(join(root, dir), { recursive: true, force: true })
   for (const [path, contents] of files) {
     mkdirSync(dirname(path), { recursive: true })
     writeFileSync(path, contents)

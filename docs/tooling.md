@@ -4,14 +4,55 @@ Dört satıcı için "HeroUI'de olan şey bunda da var mı" sorusu araştırıld
 Cevap ikisinde evet, ikisinde **kesin hayır** — ve hayır olanlar önemli, çünkü
 her ikisinin de npm'de resmî görünen bir taklidi var.
 
+## Tek kaynak, dört ajan
+
+Her şeyin kaynağı `agents/`: kurallar `agents/rules/`, skill'ler `agents/skills/`,
+MCP listesi `agents/mcp/servers.json`. `npm run agents:sync` bunları her ajanın
+okuduğu yere yazar; `npm run agents:check` kopyaların güncel olduğunu doğrular.
+Üretilmiş kopyaları elle düzenlemeyin.
+
+| Ajan | Kurallar | Skill'ler | MCP |
+|---|---|---|---|
+| Antigravity | `.agents/rules/` | `.agents/skills/` | `.agents/mcp_config.json` (`serverUrl`) |
+| Cursor | `.cursor/rules/*.mdc` | `.cursor/skills/` | `.cursor/mcp.json` (`url`) |
+| Claude Code | `CLAUDE.md` → `AGENTS.md` | `.claude/skills/` | `.mcp.json` (`type: http`) |
+| Grok Build | `AGENTS.md`, `CLAUDE.md`, `.grok/rules/` | `.grok/skills/` | Claude'un `.mcp.json`'unu okur |
+
+Grok Build yolları [docs.grok.com](https://docs.grok.com/build/features/project-rules.md)
+ve [skill sayfası](https://docs.grok.com/build/features/skills-plugins-marketplaces.md)
+üzerinden doğrulandı; proje düzeyinde ayrı bir MCP dosyası belgelenmiyor.
+Kurulumu kontrol etmek için: `grok inspect`.
+
+Dışarıdan bir skill eklemek için önce geçici bir dizine kurun
+(`npx skills add <sahip/depo> --skill <ad> -a claude-code --copy`), okuyun,
+sonra `agents/skills/<ad>/` altına kopyalayıp sync çalıştırın. Kaynakları
+`skills-lock.json` kaydeder.
+
 ## Eklenenler
 
-| Ne | Nerede | Doğrulama |
+| Ne | Tür | Kaynak / doğrulama |
 |---|---|---|
-| **HeroUI v3 MCP (`heroui-react`)** | `.agents/mcp_config.json` · `.cursor/mcp.json` | `@heroui/react-mcp@latest` (v3.2.8, `73` bileşen doğrulandı; yerel `node_modules/@heroui/react/docs/` bulunmadığından canlı MCP sorgusu birincildir). |
-| **Next.js MCP (`next-devtools`)** | `.agents/mcp_config.json` · `.cursor/mcp.json` | `next-devtools-mcp@latest` (`vercel/next-devtools-mcp`). |
-| **Next.js skill** | `.claude/skills/next-dev-loop/` | `vercel/next.js` deposundan `v16.3.5` etiketinden çekildi. |
-| **Barındırıcıdan bağımsız temizlik** | `agents/mcp/servers.json` | Kullanılmayan `vercel` MCP girişi kaldırıldı; yalnızca `heroui-react` ve `next-devtools` bırakıldı. |
+| **`heroui-react`** | MCP (stdio) | `@heroui/react-mcp@latest` (v3.2.8, `73` bileşen doğrulandı; kurulu 3.2.5 paketi `docs/` göndermediği için canlı MCP birincildir). |
+| **`next-devtools`** | MCP (stdio) | `next-devtools-mcp@latest` (`vercel/next-devtools-mcp`). |
+| **`context7`** | MCP (http) | `https://mcp.context7.com/mcp` — Upstash'in resmî sunucusu, hesap gerektirmez. |
+| **`hostinger`** | MCP (http, OAuth) | `https://mcp.hostinger.com` — canlı site `light.opex.help` için. Yalnız işletim; uygulama kodu barındırıcıdan bağımsız kalır. |
+| **`mobbin`** | MCP (http, OAuth) | `https://api.mobbin.com/mcp` — tasarım referansı, Mobbin hesabı ister. |
+| **`heroui-react`, `heroui-theming`** | skill | `heroui-inc/heroui`, 2026-12-08'de `@heroui/react` 3.2.9'a yükseltmeyle birlikte resmî sürüme eşitlendi. |
+| **`next-dev-loop`** | skill | `vercel/next.js` deposundan `v16.3.5` etiketinden çekildi. |
+| **`find-skills`** | skill | `vercel-labs/skills`. |
+| **`deploy-to-hosting`, `connect-domain`, `troubleshoot-website`, `hostinger-headless`, `hostinger-connect`** | skill | `hostinger/api-mcp-server`. |
+| **Barındırıcıdan bağımsız temizlik** | — | `vercel` MCP girişi tüm kopyalardan (Claude'un `.mcp.json`'u dahil) kaldırıldı. |
+
+HeroUI düz metin belgeleri: 3.2.8'den beri paketin içinde,
+`node_modules/@heroui/react/docs/llms.txt` — kurulu sürümle birebir uyumlu, önce
+buna bakın. Barındırılan kopyalar (https://heroui.com/react/llms.txt,
+`llms-full.txt`, `llms-components.txt`) her zaman son sürümü anlatır.
+
+`heroui agents-md --react --output AGENTS.md` AGENTS.md'deki dizini yeniler, ama
+burada AGENTS.md üretilmiş bir dosya: komutu `--output agents/AGENTS.base.md` ile
+çalıştırıp `npm run agents:sync` yapın. `heroui design-md` DESIGN.md'yi onaysız
+**üzerine yazar** — bu depodaki DESIGN.md projeye özel, o komutu çalıştırmayın.
+CLI Node 22.22+ ister.
 
 **Vercel MCP** HTTP + OAuth 2.1. Depoya işlenmeye en uygun tip: dosyada hiçbir
 gizli bilgi durmuyor, kimlik doğrulama tarayıcıda kişi başına yapılıyor. Ama bunun
@@ -89,18 +130,27 @@ Kurulu olan her şeyin publisher'ı doğrulandı:
 | `heroui-react` (MCP) | `@heroui/react-mcp@latest` | `juniorgarciadev`, repo `heroui-inc/heroui-mcp` | Aktif (`v3.2.8` / `73` bileşen doğrulandı) |
 | `next-devtools` (MCP) | `next-devtools-mcp@latest` | `vercel-release-bot`, repo `vercel/next-devtools-mcp` | Aktif (`next dev` / `browser_eval` / `nextjs_docs`) |
 | `next-dev-loop` (skill) | `vercel/next.js` @ `v16.3.5` | depo etiketinden birebir | Vercel |
-| `vercel` (MCP) | `https://mcp.vercel.com` | **kaldırıldı** (barındırıcıdan bağımsız kural) | `agents/mcp/servers.json` temiz |
+| `vercel` (MCP) | `https://mcp.vercel.com` | **kaldırıldı** (barındırıcıdan bağımsız kural) | Tüm kopyalar temiz |
+| `context7` (MCP) | `https://mcp.context7.com/mcp` | Upstash, repo `upstash/context7` | Eklendi |
+| `hostinger` (MCP) | `https://mcp.hostinger.com` | Hostinger, repo `hostinger/api-mcp-server` | Eklendi (yalnız işletim) |
+| `mobbin` (MCP) | `https://api.mobbin.com/mcp` | Mobbin, repo `mobbin/skills` | Eklendi |
 | React / Tailwind 4 | — | — | Kasıtlı olarak üçüncü parti MCP eklenmedi |
 
-### IDE Eklentileri ve Skill Denetimi (Antigravity Ortamı)
+### Önerilen IDE plugin'leri
 
-Aşağıdaki eklenti ve skill seti bu oturumda kurulu ve aktif olarak doğrulandı:
-- `chrome-devtools-plugin` (`chrome-devtools`, `a11y-debugging`, `cookie-debugging`, `debug-optimize-lcp`, `memory-leak-debugging`, `troubleshooting`)
-- `modern-web-guidance-plugin` (`modern-web-guidance`, `chrome-extensions`)
-- `mobbin` (`best-practices`, `search`, `redesign-screen`, `plain-writing`)
-- `context7` (`context7-mcp`, `resolve-library-id`, `query-docs`)
-- `coderabbit` (`code-review`, `autofix`, `coderabbit-config`, `coderabbit-secure`, `coderabbit-setup`)
-- Yerleşik ajan araçları: `browser` alt ajanı, `swarm`, `code-reviewer` (`CodeRabbit CLI`).
+Plugin'ler IDE düzeyinde kurulur, depoya kopyalanmaz. Bu projede işe yarayanlar:
+
+| Plugin | Ne için | Durum |
+|---|---|---|
+| `superpowers` | Planlama, TDD, sistematik hata ayıklama, kod incelemesi akışları | Önerilir |
+| `coderabbit` | Kod incelemesi ve otomatik düzeltme | Önerilir |
+| `chrome-devtools-plugin` | Canlı DOM, erişilebilirlik, LCP, bellek sızıntısı | Önerilir (eklenti ve yakalama hataları için) |
+| `modern-web-guidance-plugin` | Modern web ve `chrome-extensions` rehberi | Önerilir (MV3 eklentisi için) |
+| `context7` | Güncel kütüphane belgeleri | MCP'si depoda; plugin isteğe bağlı |
+| `mobbin` | Gerçek uygulama ekranlarından tasarım referansı | MCP'si depoda; skill'leri için plugin isteğe bağlı |
+| `swarm` | Çok ajanlı ekip çalışması | İsteğe bağlı |
+| `firebase` | — | **Gereksiz**: projede Firebase yok, kaldırılabilir |
+| `gdrive` | — | **Gereksiz**: projede Google Drive akışı yok, kaldırılabilir |
 
 İki nokta dürüstçe kayda geçsin:
 
@@ -126,4 +176,4 @@ kişinin ajanında kendi başına süreç başlatamamalı. `/mcp` ile onayla.
 
 ## Cursor
 
-Aynı iki depo MCP sunucusu (`heroui-react`, `next-devtools`) Cursor için `.cursor/mcp.json` ve Antigravity için `.agents/mcp_config.json` içindedir (`npm run agents:sync` ile senkronize edilir). Kurallar `.cursor/rules/*.mdc`, iş akışları `.cursor/skills/`. Nasıl çağrılacağı: [`cursor.md`](cursor.md).
+Cursor kopyaları yukarıdaki "Tek kaynak, dört ajan" tablosunda. Nasıl çağrılacağı: [`cursor.md`](cursor.md).

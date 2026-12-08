@@ -54,6 +54,13 @@
 @import "@heroui/styles/components/typography.css" layer(components);
 
 @import "@heroui/styles/themes/default" layer(theme);
+/*
+ * No layer() here, unlike the selective-import snippet in HeroUI's
+ * guides/theming.md: these files hold only @utility / @custom-variant
+ * definitions, and Tailwind 4 fails with "`@utility` cannot be nested"
+ * when they sit inside a layer. Tailwind puts @utility output in the
+ * utilities layer on its own.
+ */
 @import "@heroui/styles/utilities";
 @import "@heroui/styles/variants";
 

@@ -1,41 +1,95 @@
-{
-  "version": 1,
-  "skills": {
-    "connect-domain": {
-      "source": "hostinger/api-mcp-server",
-      "sourceType": "github",
-      "skillPath": "skills/connect-domain/SKILL.md",
-      "computedHash": "cfbe9cbc0d8d22991bd964b7449efeecf3509a79a88914ccc944823b6198d082"
-    },
-    "deploy-to-hosting": {
-      "source": "hostinger/api-mcp-server",
-      "sourceType": "github",
-      "skillPath": "skills/deploy-to-hosting/SKILL.md",
-      "computedHash": "31c3ea77a7514c217f277d9ed642e01b72306f0b3c186edf4f7101bc6f21ba10"
-    },
-    "find-skills": {
-      "source": "vercel-labs/skills",
-      "sourceType": "github",
-      "skillPath": "skills/find-skills/SKILL.md",
-      "computedHash": "b146008599c31057cef1c145774cea5d5afb30e8f43fa802e47a4b461419aaaf"
-    },
-    "hostinger-connect": {
-      "source": "hostinger/api-mcp-server",
-      "sourceType": "github",
-      "skillPath": "skills/connect/SKILL.md",
-      "computedHash": "f1a3adc93e185e4195efa2263a18fce1fe85d8980dbd0a3512f80ca4bbe4fd7f"
-    },
-    "hostinger-headless": {
-      "source": "hostinger/api-mcp-server",
-      "sourceType": "github",
-      "skillPath": "skills/headless/SKILL.md",
-      "computedHash": "c7bc134f98029d067d8a87adb0bd02c3a1aab609c138379e0ef4cd9af2ee8a37"
-    },
-    "troubleshoot-website": {
-      "source": "hostinger/api-mcp-server",
-      "sourceType": "github",
-      "skillPath": "skills/troubleshoot-website/SKILL.md",
-      "computedHash": "4d29c82391e524710a38a6ff26bbf2b720f2bf4e888a79542af4903908c66dbf"
-    }
-  }
+﻿{
+    "version":  1,
+    "skills":  {
+                   "a11y-debugging":  {
+                                          "source":  "ChromeDevTools/chrome-devtools-mcp",
+                                          "sourceType":  "github",
+                                          "skillPath":  "skills/a11y-debugging/SKILL.md",
+                                          "computedHash":  "c80555c830b52b6f3fd8e37ade51dd0273f6e1973fc19026d2720bcb599f145d"
+                                      },
+                   "chrome-devtools":  {
+                                           "source":  "ChromeDevTools/chrome-devtools-mcp",
+                                           "sourceType":  "github",
+                                           "skillPath":  "skills/chrome-devtools/SKILL.md",
+                                           "computedHash":  "ad8c80e400336078c69b8abd92ae46a541beef17154fc4120e96d635af366d09"
+                                       },
+                   "chrome-extensions":  {
+                                             "source":  "GoogleChrome/modern-web-guidance",
+                                             "sourceType":  "github",
+                                             "skillPath":  "skills/chrome-extensions/SKILL.md",
+                                             "computedHash":  "4b7e7beb7711c75ba267dcd5e3483d56aaa49d4670db88fd8619afea970cbccc"
+                                         },
+                   "connect-domain":  {
+                                          "source":  "hostinger/api-mcp-server",
+                                          "sourceType":  "github",
+                                          "skillPath":  "skills/connect-domain/SKILL.md",
+                                          "computedHash":  "cfbe9cbc0d8d22991bd964b7449efeecf3509a79a88914ccc944823b6198d082"
+                                      },
+                   "debug-optimize-lcp":  {
+                                              "source":  "ChromeDevTools/chrome-devtools-mcp",
+                                              "sourceType":  "github",
+                                              "skillPath":  "skills/debug-optimize-lcp/SKILL.md",
+                                              "computedHash":  "c10a1082880afea9d32baf05b75a43a239b50655227d9f33fb8992ae31642cb6"
+                                          },
+                   "deploy-to-hosting":  {
+                                             "source":  "hostinger/api-mcp-server",
+                                             "sourceType":  "github",
+                                             "skillPath":  "skills/deploy-to-hosting/SKILL.md",
+                                             "computedHash":  "31c3ea77a7514c217f277d9ed642e01b72306f0b3c186edf4f7101bc6f21ba10"
+                                         },
+                   "find-skills":  {
+                                       "source":  "vercel-labs/skills",
+                                       "sourceType":  "github",
+                                       "skillPath":  "skills/find-skills/SKILL.md",
+                                       "computedHash":  "b146008599c31057cef1c145774cea5d5afb30e8f43fa802e47a4b461419aaaf"
+                                   },
+                   "hostinger-connect":  {
+                                             "source":  "hostinger/api-mcp-server",
+                                             "sourceType":  "github",
+                                             "skillPath":  "skills/connect/SKILL.md",
+                                             "computedHash":  "f1a3adc93e185e4195efa2263a18fce1fe85d8980dbd0a3512f80ca4bbe4fd7f"
+                                         },
+                   "hostinger-headless":  {
+                                              "source":  "hostinger/api-mcp-server",
+                                              "sourceType":  "github",
+                                              "skillPath":  "skills/headless/SKILL.md",
+                                              "computedHash":  "c7bc134f98029d067d8a87adb0bd02c3a1aab609c138379e0ef4cd9af2ee8a37"
+                                          },
+                   "memory-leak-debugging":  {
+                                                 "source":  "ChromeDevTools/chrome-devtools-mcp",
+                                                 "sourceType":  "github",
+                                                 "skillPath":  "skills/memory-leak-debugging/SKILL.md",
+                                                 "computedHash":  "a43e2037aecc34dcd87c97e26ac306e66b9249676802197bff1316ba84c1a8c7"
+                                             },
+                   "playwright-cli":  {
+                                          "source":  "microsoft/playwright-cli",
+                                          "sourceType":  "github",
+                                          "skillPath":  "skills/playwright-cli/SKILL.md",
+                                          "computedHash":  "9e77ed73d5b39ad206e7ec8918a84e21ba82b4d6b1598cd5ecadbff795c36601"
+                                      },
+                   "troubleshooting":  {
+                                           "source":  "ChromeDevTools/chrome-devtools-mcp",
+                                           "sourceType":  "github",
+                                           "skillPath":  "skills/troubleshooting/SKILL.md",
+                                           "computedHash":  "60ddc666681fcc8b95ba1e3b04ab39eba9455b60fc66d0931331ecb996180cf4"
+                                       },
+                   "troubleshoot-website":  {
+                                                "source":  "hostinger/api-mcp-server",
+                                                "sourceType":  "github",
+                                                "skillPath":  "skills/troubleshoot-website/SKILL.md",
+                                                "computedHash":  "4d29c82391e524710a38a6ff26bbf2b720f2bf4e888a79542af4903908c66dbf"
+                                            },
+                   "vercel-react-best-practices":  {
+                                                       "source":  "vercel-labs/agent-skills",
+                                                       "sourceType":  "github",
+                                                       "skillPath":  "skills/react-best-practices/SKILL.md",
+                                                       "computedHash":  "ca7b0c0c6e5f2750043f7f0cd72d16ac4e2abc48f9b5500d047a4b77a2506212"
+                                                   },
+                   "web-design-guidelines":  {
+                                                 "source":  "vercel-labs/agent-skills",
+                                                 "sourceType":  "github",
+                                                 "skillPath":  "skills/web-design-guidelines/SKILL.md",
+                                                 "computedHash":  "c0a42a031832ef356aa550855ab608eb36f919d0e6460bbca6958f516b022424"
+                                             }
+               }
 }

@@ -35,8 +35,12 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 - `agents/rules/extension.md`
 
 ## Skills
+- `agents/skills/a11y-debugging/SKILL.md`
 - `agents/skills/ambiflux-review/SKILL.md`
+- `agents/skills/chrome-devtools/SKILL.md`
+- `agents/skills/chrome-extensions/SKILL.md`
 - `agents/skills/connect-domain/SKILL.md`
+- `agents/skills/debug-optimize-lcp/SKILL.md`
 - `agents/skills/deploy-to-hosting/SKILL.md`
 - `agents/skills/design-hero/SKILL.md`
 - `agents/skills/engine/SKILL.md`
@@ -47,5 +51,10 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 - `agents/skills/heroui-theming/SKILL.md`
 - `agents/skills/hostinger-connect/SKILL.md`
 - `agents/skills/hostinger-headless/SKILL.md`
+- `agents/skills/memory-leak-debugging/SKILL.md`
 - `agents/skills/next-dev-loop/SKILL.md`
+- `agents/skills/playwright-cli/SKILL.md`
 - `agents/skills/troubleshoot-website/SKILL.md`
+- `agents/skills/troubleshooting/SKILL.md`
+- `agents/skills/vercel-react-best-practices/SKILL.md`
+- `agents/skills/web-design-guidelines/SKILL.md`

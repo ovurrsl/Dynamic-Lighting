@@ -34,12 +34,18 @@ sonra `agents/skills/<ad>/` altına kopyalayıp sync çalıştırın. Kaynaklar�
 |---|---|---|
 | **`heroui-react`** | MCP (stdio) | `@heroui/react-mcp@latest` (v3.2.8, `73` bileşen doğrulandı; kurulu 3.2.5 paketi `docs/` göndermediği için canlı MCP birincildir). |
 | **`next-devtools`** | MCP (stdio) | `next-devtools-mcp@latest` (`vercel/next-devtools-mcp`). |
+| **`chrome-devtools`** | MCP (stdio) | `chrome-devtools-mcp@latest --isolated` — Google ChromeDevTools org, Apache-2.0. Gerçek Chrome'da konsol, ağ, performans, erişilebilirlik. Web Serial ve ekran paylaşımı izin pencerelerine erişemez. |
+| **`mdn`** | MCP (http) | `https://mcp.mdn.mozilla.net/` — Mozilla, MPL-2.0. MDN belgeleri ve tarayıcı uyumluluk verisi (Web Serial, WebCodecs, WebGPU). Deneysel; sorgular Mozilla'da saklanır. |
 | **`context7`** | MCP (http) | `https://mcp.context7.com/mcp` — Upstash'in resmî sunucusu, hesap gerektirmez. |
 | **`hostinger`** | MCP (http, OAuth) | `https://mcp.hostinger.com` — canlı site `light.opex.help` için. Yalnız işletim; uygulama kodu barındırıcıdan bağımsız kalır. |
 | **`mobbin`** | MCP (http, OAuth) | `https://api.mobbin.com/mcp` — tasarım referansı, Mobbin hesabı ister. |
 | **`heroui-react`, `heroui-theming`** | skill | `heroui-inc/heroui`, 2026-12-08'de `@heroui/react` 3.2.9'a yükseltmeyle birlikte resmî sürüme eşitlendi. |
 | **`next-dev-loop`** | skill | `vercel/next.js` deposundan `v16.3.5` etiketinden çekildi. |
 | **`find-skills`** | skill | `vercel-labs/skills`. |
+| **`chrome-devtools`, `a11y-debugging`, `debug-optimize-lcp`, `memory-leak-debugging`, `troubleshooting`** | skill | `ChromeDevTools/chrome-devtools-mcp` (Google). `chrome-devtools` MCP'siyle birlikte çalışır. |
+| **`chrome-extensions`** | skill | `GoogleChrome/modern-web-guidance` — MV3 eklentisi için. Aynı depodaki `modern-web-guidance` skill'i 216 dosya olduğu için depoya alınmadı; IDE plugin'i olarak kullanın. |
+| **`vercel-react-best-practices`, `web-design-guidelines`** | skill | `vercel-labs/agent-skills` (Vercel). React/Next performans kuralları ve arayüz denetimi. `deploy-to-vercel`/`vercel-*` skill'leri alınmadı (barındırıcı Hostinger). |
+| **`playwright-cli`** | skill | `microsoft/playwright-cli` (Microsoft). Skill global `npm install -g @playwright/cli` önerir; projede `@playwright/test` zaten var, global kurulum yapılmadı. |
 | **`deploy-to-hosting`, `connect-domain`, `troubleshoot-website`, `hostinger-headless`, `hostinger-connect`** | skill | `hostinger/api-mcp-server`. |
 | **Barındırıcıdan bağımsız temizlik** | — | `vercel` MCP girişi tüm kopyalardan (Claude'un `.mcp.json`'u dahil) kaldırıldı. |
 

@@ -2057,7 +2057,10 @@ export function LayoutCard ({
                     variant="secondary"
                     onChange={(value) => {
                       if (value === null) return
-                      patchSmoothing({ mode: value as SmoothingMode })
+                      const mode = value as SmoothingMode
+                      // Decay needs a non-zero window (#59): lift a 0 ms setting to 1 ms.
+                      const lift = mode === 'decay' && draft.smoothing?.settlingMs === 0 ? { settlingMs: 1 } : {}
+                      patchSmoothing({ mode, ...lift })
                     }}
                   >
                     <Label>Yumuşatma modu</Label>
@@ -2082,7 +2085,7 @@ export function LayoutCard ({
                   {smoothingMode !== 'asymmetric' && (
                     <NumberField
                       maxValue={5000}
-                      minValue={0}
+                      minValue={smoothingMode === 'decay' ? 1 : 0}
                       step={10}
                       value={draft.smoothing?.settlingMs ?? 150}
                       variant="secondary"

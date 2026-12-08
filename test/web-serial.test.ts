@@ -153,4 +153,40 @@ describe('web-serial helper', () => {
     await link.disconnect()
     assert.equal(await link.sendUrgentFrame(blackout), false)
   })
+
+  it('disconnect while a connect is still raising DTR closes the port and clears connecting (#60)', async () => {
+    let closes = 0
+    let releaseSignals: () => void = () => {}
+    const mockPort = {
+      getInfo: () => ({ usbVendorId: 0x2341, usbProductId: 0x0074 }),
+      open: async () => {},
+      setSignals: () => new Promise<void>((resolve) => { releaseSignals = resolve }),
+      close: async () => { closes++ },
+      addEventListener: () => {},
+      writable: {
+        getWriter: () => ({
+          write: async () => {},
+          close: async () => {},
+          releaseLock: () => {}
+        })
+      }
+    }
+    Object.defineProperty(globalThis, 'navigator', {
+      value: { serial: { getPorts: async () => [mockPort], requestPort: async () => mockPort } },
+      configurable: true
+    })
+
+    const link = createDirectSerialLink()
+    const pending = link.connect(true)
+    await new Promise((r) => setTimeout(r, 0))
+    assert.equal(link.snapshot().connecting, true)
+    await link.disconnect()
+    releaseSignals()
+    assert.equal(await pending, false)
+    const snap = link.snapshot()
+    assert.equal(snap.connected, false)
+    assert.equal(snap.connecting, false)
+    assert.equal(closes, 1)
+    assert.equal(link.sendFrame(buildSolidAfxFrame(DEFAULT_ENGINE_CONFIG, [1, 0, 0])), false)
+  })
 })

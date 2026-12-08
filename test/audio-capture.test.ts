@@ -98,3 +98,39 @@ test('audio-capture handles permission denial cleanly without leaving PriorityMu
   assert.equal(capture.isRunning(), false)
   assert.equal(muxer.has(PRIORITY_SLOTS.AUDIO), false)
 })
+
+test('audio-capture stop() during AudioContext.resume() releases the mic and the context (#61)', async () => {
+  let trackStops = 0
+  let contextCloses = 0
+  let finishResume: () => void = () => {}
+  const capture = createAudioCapture({
+    leds: 4,
+    pollIntervalMs: 20,
+    mediaDevices: {
+      getUserMedia: async () => ({ getTracks: () => [{ stop: () => { trackStops++ } }] })
+    },
+    createAudioContext: () => ({
+      sampleRate: 48000,
+      state: 'suspended',
+      resume: () => new Promise<void>((resolve) => { finishResume = resolve }),
+      createMediaStreamSource: () => ({ connect: () => {}, disconnect: () => {} }),
+      createAnalyser: () => ({
+        fftSize: 256,
+        frequencyBinCount: 128,
+        getByteFrequencyData: (arr) => { arr.fill(0) },
+        disconnect: () => {}
+      }),
+      close: async () => { contextCloses++ }
+    })
+  })
+
+  const pending = capture.start()
+  await new Promise((r) => setTimeout(r, 0))
+  await capture.stop()
+  finishResume()
+  const res = await pending
+  assert.equal(res.ok, false)
+  assert.equal(capture.isRunning(), false)
+  assert.equal(trackStops, 1)
+  assert.equal(contextCloses, 1)
+})

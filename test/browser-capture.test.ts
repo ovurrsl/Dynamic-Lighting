@@ -770,6 +770,41 @@ describe('browser-capture', () => {
       await runner.setAudioEnabled(false)
       assert.equal(trackStops, 1)
       assert.equal(ctxCloses, 1)
+
+      // #58: audio-only output must follow the signal, not freeze on its first sample.
+      let level = 0
+      Object.defineProperty(globalThis, 'AudioContext', {
+        value: class LoudnessAudioContext {
+          sampleRate = 48000
+          state = 'running'
+          createMediaStreamSource () { return { connect: () => {}, disconnect: () => {} } }
+          createAnalyser () {
+            return {
+              fftSize: 256,
+              frequencyBinCount: 128,
+              getByteFrequencyData: (arr: Uint8Array) => { arr.fill(level) },
+              disconnect: () => {}
+            }
+          }
+          async close () {}
+        },
+        configurable: true
+      })
+      const frames: string[] = []
+      const audioRunner = createAmbientOutputRunner({
+        config,
+        onFrame: (f) => { frames.push(f.previewHex) }
+      })
+      audioRunner.start()
+      const on = await audioRunner.setAudioEnabled(true, { sensitivity: 1 })
+      assert.equal(on.ok, true)
+      await new Promise((r) => setTimeout(r, 120))
+      level = 255
+      await new Promise((r) => setTimeout(r, 200))
+      const last = frames[frames.length - 1]
+      await audioRunner.setAudioEnabled(false)
+      audioRunner.stop()
+      assert.ok(last !== undefined && last !== '000000'.repeat(2), `audio output stayed dark: ${String(last)}`)
     } finally {
       if (origAudioCtx !== undefined) {
         Object.defineProperty(globalThis, 'AudioContext', origAudioCtx)

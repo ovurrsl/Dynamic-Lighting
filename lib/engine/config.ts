@@ -283,6 +283,11 @@ function readSmoothing (value: unknown): SmoothingConfig {
   if (dither !== undefined) out.dither = dither
   const colorSpace = optional(raw.colorSpace, 'smoothing.colorSpace', (v, p) => enumValue(v, p, SMOOTHING_COLOR_SPACES))
   if (colorSpace !== undefined) out.colorSpace = colorSpace
+  // Decay averages the frames inside a settling window; a zero-length window
+  // has nothing to average and DecaySmoother rejects it (#59).
+  if (out.mode === 'decay' && out.settlingMs === 0) {
+    throw new ConfigError('smoothing.settlingMs', 'must be at least 1 in decay mode')
+  }
   return out
 }
 

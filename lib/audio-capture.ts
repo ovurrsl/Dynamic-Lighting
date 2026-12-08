@@ -205,11 +205,27 @@ export function createAudioCapture (options: AudioCaptureOptions): AudioCaptureC
         return { ok: false, cancelled: true }
       }
 
+      // Created before it is stored in `audioCtx`, so both the stale path and
+      // the error path below close it themselves (#61).
+      let ctx: AudioContextLike | null = null
+      const releaseUnowned = async (): Promise<void> => {
+        for (const track of acquired.getTracks()) {
+          try { track.stop() } catch { /* ignore */ }
+        }
+        if (ctx !== null && ctx !== audioCtx) {
+          try { await ctx.close() } catch { /* ignore */ }
+        }
+      }
       try {
         const ctxFactory = options.createAudioContext ?? defaultAudioContextFactory
-        const ctx = ctxFactory()
+        ctx = ctxFactory()
         if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
           await ctx.resume()
+        }
+        // stop() may have run while the context was resuming.
+        if (gen !== generation) {
+          await releaseUnowned()
+          return { ok: false, cancelled: true }
         }
         const node = ctx.createAnalyser()
         node.fftSize = fftSize
@@ -238,9 +254,7 @@ export function createAudioCapture (options: AudioCaptureOptions): AudioCaptureC
         }, pollIntervalMs)
         return { ok: true }
       } catch (error) {
-        for (const track of acquired.getTracks()) {
-          try { track.stop() } catch { /* ignore */ }
-        }
+        await releaseUnowned()
         await teardown()
         const msg = error instanceof Error ? error.message : String(error)
         options.onError?.(msg)

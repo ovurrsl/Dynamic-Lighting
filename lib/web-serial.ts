@@ -147,7 +147,10 @@ export function createDirectSerialLink (): DirectSerialLink {
   let portWriter: WritableStreamDefaultWriter<Uint8Array> | null = null
   let writer: SerialWriter | null = null
   let pairedPorts: SerialPort[] = []
-  let connecting = false
+  // Which openPort call owns the "connecting" flag. A disconnect bumps
+  // `generation` without starting a new connect, so the flag is cleared by the
+  // attempt that set it, not only by the current generation (#60).
+  let connectingGen: number | null = null
   let portLabel: string | null = null
   let error: string | null = null
   let generation = 0
@@ -155,7 +158,7 @@ export function createDirectSerialLink (): DirectSerialLink {
   const snapshot = (): DirectSerialSnapshot => ({
     supported: isWebSerialSupported(),
     connected: port !== null && portWriter !== null,
-    connecting,
+    connecting: connectingGen !== null,
     portLabel,
     pairedLabels: pairedPorts.map((p) => formatPortLabel(p.getInfo())),
     error
@@ -192,16 +195,22 @@ export function createDirectSerialLink (): DirectSerialLink {
 
   const openPort = async (target: SerialPort): Promise<boolean> => {
     const gen = ++generation
-    connecting = true
+    connectingGen = gen
     error = null
     emit()
+    const stale = (): boolean => gen !== generation
     try {
       await target.open({ baudRate: SERIAL_BAUD_RATE })
-      if (gen !== generation) {
+      if (stale()) {
         try { await target.close() } catch { /* ignore */ }
         return false
       }
       try { await target.setSignals({ dataTerminalReady: true }) } catch { /* optional */ }
+      // disconnect() may have run while DTR was being raised.
+      if (stale()) {
+        try { await target.close() } catch { /* ignore */ }
+        return false
+      }
       const w = target.writable?.getWriter()
       if (w === undefined) {
         try { await target.close() } catch { /* ignore */ }
@@ -235,8 +244,8 @@ export function createDirectSerialLink (): DirectSerialLink {
       }
       return false
     } finally {
-      if (gen === generation) {
-        connecting = false
+      if (connectingGen === gen) {
+        connectingGen = null
         emit()
       }
     }

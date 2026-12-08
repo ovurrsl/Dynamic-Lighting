@@ -224,12 +224,18 @@ test('valid sampleMode, smoothing, border, and adjustment sections parse and rou
   }
 
   for (const mode of SMOOTHING_MODES) {
+    // Decay averages over a window, so it needs at least 1 ms (#59).
+    const settlingMs = mode === 'decay' ? 1 : 0
     const parsed = parseEngineConfig({
       ...clone(DEFAULT_ENGINE_CONFIG),
-      smoothing: { mode, settlingMs: 0, decay: 1, dither: false }
+      smoothing: { mode, settlingMs, decay: 1, dither: false }
     })
-    assert.deepEqual(parsed.smoothing, { mode, settlingMs: 0, decay: 1, dither: false })
+    assert.deepEqual(parsed.smoothing, { mode, settlingMs, decay: 1, dither: false })
   }
+  assert.throws(
+    () => parseEngineConfig({ ...clone(DEFAULT_ENGINE_CONFIG), smoothing: { mode: 'decay', settlingMs: 0 } }),
+    (error: unknown) => error instanceof Error && /smoothing\.settlingMs/.test(String((error as { path?: string }).path ?? error.message))
+  )
 
   for (const mode of BORDER_MODES) {
     const parsed = parseEngineConfig({

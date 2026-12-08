@@ -1591,10 +1591,13 @@ export function createAmbientOutputRunner (options: AmbientOutputRunnerOptions):
         return { ok: true }
       }
       if (audioCapture === null) {
+        // Route samples through the pipeline, not straight into the muxer:
+        // pushAudioFrame bumps the pipeline's audio sequence, so the smoother
+        // sees every new sample instead of freezing on the first one (#58).
         audioCapture = createAudioCapture({
           leds: pipeline.leds,
-          muxer: pipeline.muxer,
           params: audioParams,
+          onColors: (colors) => { pipeline.pushAudioFrame(colors, undefined, clock()) },
           onError: options.onError
         })
       } else {

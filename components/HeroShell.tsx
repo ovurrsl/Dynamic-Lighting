@@ -9,7 +9,7 @@ export function HeroShell () {
     <div className="mx-auto flex max-w-5xl flex-col gap-6 p-6">
       <header>
         <Surface
-          className="flex flex-col gap-3 rounded-3xl border border-border p-6 shadow-surface"
+          className="flex flex-col gap-3 rounded-3xl p-6 shadow-surface"
           variant="default"
         >
           <Typography color="muted" type="body-sm">Kontrol paneli</Typography>

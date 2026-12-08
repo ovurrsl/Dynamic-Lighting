@@ -14,7 +14,7 @@ export default tseslint.config(
       '.claude/**',
       '.agents/**',
       '.cursor/**',
-      '.agents/**',
+      '.grok/**',
       'agents/**',
       'extension/src/webcodecs.d.ts'
     ]

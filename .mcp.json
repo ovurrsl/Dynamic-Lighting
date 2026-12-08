@@ -6,12 +6,7 @@
       "args": [
         "-y",
         "@heroui/react-mcp@latest"
-      ],
-      "env": {}
-    },
-    "vercel": {
-      "type": "http",
-      "url": "https://mcp.vercel.com"
+      ]
     },
     "next-devtools": {
       "type": "stdio",
@@ -19,8 +14,19 @@
       "args": [
         "-y",
         "next-devtools-mcp@latest"
-      ],
-      "env": {}
+      ]
+    },
+    "context7": {
+      "type": "http",
+      "url": "https://mcp.context7.com/mcp"
+    },
+    "hostinger": {
+      "type": "http",
+      "url": "https://mcp.hostinger.com"
+    },
+    "mobbin": {
+      "type": "http",
+      "url": "https://api.mobbin.com/mcp"
     }
   }
 }

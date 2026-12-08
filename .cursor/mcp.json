@@ -3,12 +3,27 @@
     "heroui-react": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "@heroui/react-mcp@latest"]
+      "args": [
+        "-y",
+        "@heroui/react-mcp@latest"
+      ]
     },
     "next-devtools": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "next-devtools-mcp@latest"]
+      "args": [
+        "-y",
+        "next-devtools-mcp@latest"
+      ]
+    },
+    "context7": {
+      "url": "https://mcp.context7.com/mcp"
+    },
+    "hostinger": {
+      "url": "https://mcp.hostinger.com"
+    },
+    "mobbin": {
+      "url": "https://api.mobbin.com/mcp"
     }
   }
 }

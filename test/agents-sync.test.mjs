@@ -2,7 +2,21 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import test from 'node:test'
 
-import { antigravityFrontmatter } from '../scripts/agents-sync.mjs'
+import { antigravityFrontmatter, mcpJson } from '../scripts/agents-sync.mjs'
+
+test('MCP servers are written in each agent dialect', () => {
+  const servers = {
+    local: { type: 'stdio', command: 'npx', args: ['-y', 'x'] },
+    remote: { type: 'http', url: 'https://example.test/mcp' }
+  }
+  const read = (dialect) => JSON.parse(mcpJson(servers, dialect)).mcpServers
+  assert.deepEqual(read('claude').remote, { type: 'http', url: 'https://example.test/mcp' })
+  assert.deepEqual(read('cursor').remote, { url: 'https://example.test/mcp' })
+  assert.deepEqual(read('antigravity').remote, { serverUrl: 'https://example.test/mcp' })
+  for (const dialect of ['claude', 'cursor', 'antigravity']) {
+    assert.deepEqual(read(dialect).local, servers.local)
+  }
+})
 
 test('Antigravity rule triggers follow the documented modes', () => {
   assert.deepEqual(antigravityFrontmatter({ alwaysApply: true, description: 'all' }), { trigger: 'always_on' })

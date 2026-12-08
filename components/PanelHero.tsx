@@ -169,7 +169,7 @@ export function PanelHero ({
   return (
     <header>
       <Surface
-        className="flex flex-col gap-6 rounded-3xl border border-border p-6 shadow-surface"
+        className="flex flex-col gap-6 rounded-3xl p-6 shadow-surface"
         variant="default"
       >
         <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">

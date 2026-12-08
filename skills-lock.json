@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "skills": {
+    "connect-domain": {
+      "source": "hostinger/api-mcp-server",
+      "sourceType": "github",
+      "skillPath": "skills/connect-domain/SKILL.md",
+      "computedHash": "cfbe9cbc0d8d22991bd964b7449efeecf3509a79a88914ccc944823b6198d082"
+    },
+    "deploy-to-hosting": {
+      "source": "hostinger/api-mcp-server",
+      "sourceType": "github",
+      "skillPath": "skills/deploy-to-hosting/SKILL.md",
+      "computedHash": "31c3ea77a7514c217f277d9ed642e01b72306f0b3c186edf4f7101bc6f21ba10"
+    },
+    "find-skills": {
+      "source": "vercel-labs/skills",
+      "sourceType": "github",
+      "skillPath": "skills/find-skills/SKILL.md",
+      "computedHash": "b146008599c31057cef1c145774cea5d5afb30e8f43fa802e47a4b461419aaaf"
+    },
+    "hostinger-connect": {
+      "source": "hostinger/api-mcp-server",
+      "sourceType": "github",
+      "skillPath": "skills/connect/SKILL.md",
+      "computedHash": "f1a3adc93e185e4195efa2263a18fce1fe85d8980dbd0a3512f80ca4bbe4fd7f"
+    },
+    "hostinger-headless": {
+      "source": "hostinger/api-mcp-server",
+      "sourceType": "github",
+      "skillPath": "skills/headless/SKILL.md",
+      "computedHash": "c7bc134f98029d067d8a87adb0bd02c3a1aab609c138379e0ef4cd9af2ee8a37"
+    },
+    "troubleshoot-website": {
+      "source": "hostinger/api-mcp-server",
+      "sourceType": "github",
+      "skillPath": "skills/troubleshoot-website/SKILL.md",
+      "computedHash": "4d29c82391e524710a38a6ff26bbf2b720f2bf4e888a79542af4903908c66dbf"
+    }
+  }
+}

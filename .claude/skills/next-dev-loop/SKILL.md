@@ -8,6 +8,7 @@ description: >
   Requires a running `next dev`.
 ---
 
+<!-- GENERATED from agents/ — edit there, run npm run agents:sync -->
 # next-dev-loop
 
 The edit/verify rhythm during `next dev` — make a change, then

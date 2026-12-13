@@ -3,6 +3,7 @@ import test from 'node:test'
 
 import {
   WEBNN_FLAG_HINT,
+  benchmarkWebNnDevices,
   createWebNnNpuModel,
   extractSceneFeatures,
   probeWebNnNpuDetailed,
@@ -147,4 +148,69 @@ test('createWebNnNpuModel runs native graph via modern dispatch/readTensor and c
 
   const feats = extractSceneFeatures(vibrantGame, 16, 12)
   assert.equal(feats.length, 6)
+})
+
+test('benchmarkWebNnDevices reports no-api when navigator.ml is missing', async () => {
+  const results = await benchmarkWebNnDevices({ navigator: {} })
+  assert.equal(results.length, 3)
+  assert.deepEqual(results.map((r) => r.deviceType), ['npu', 'gpu', 'cpu'])
+  for (const r of results) {
+    assert.equal(r.available, false)
+    assert.equal(r.reason, 'no-api')
+    assert.equal(r.latencyMs, null)
+  }
+})
+
+test('benchmarkWebNnDevices measures dispatch latency and collects supportedOps per device', async () => {
+  const capture: { weights?: Float32Array; bias?: Float32Array } = {}
+  let npuDestroyed = false
+  let cpuComputeCount = 0
+
+  const results = await benchmarkWebNnDevices({
+    iterations: 3,
+    GraphBuilderCtor: createMockBuilder(capture),
+    navigator: {
+      ml: {
+        createContext: async ({ deviceType }) => {
+          if (deviceType === 'gpu') throw new Error('GPU disabled')
+          if (deviceType === 'npu') {
+            return {
+              createTensor: async () => ({}),
+              writeTensor: () => {},
+              dispatch: () => {},
+              readTensor: async () => new Float32Array(6).buffer,
+              opSupportLimits: () => ({ matmul: {}, add: {}, conv2d: {}, relu: {} }),
+              destroy: () => { npuDestroyed = true }
+            } satisfies MlContextLike
+          }
+          return {
+            compute: async () => {
+              cpuComputeCount++
+              return { output: new Float32Array(6) }
+            },
+            opSupportLimits: () => ({ matmul: {}, add: {} })
+          } satisfies MlContextLike
+        }
+      }
+    }
+  })
+
+  assert.equal(results.length, 3)
+  const [npu, gpu, cpu] = results
+  assert.ok(npu !== undefined && gpu !== undefined && cpu !== undefined)
+  assert.equal(npu.available, true)
+  assert.equal(npu.iterations, 3)
+  assert.equal(typeof npu.latencyMs, 'number')
+  assert.deepEqual(npu.supportedOps, ['matmul', 'add', 'conv2d', 'relu'])
+  assert.equal(npuDestroyed, true)
+
+  assert.equal(gpu.available, false)
+  assert.equal(gpu.reason, 'context-rejected')
+  assert.match(gpu.detail, /GPU disabled/)
+
+  assert.equal(cpu.available, true)
+  assert.equal(cpu.iterations, 3)
+  // 1 warmup + 3 timed iterations = 4 calls
+  assert.equal(cpuComputeCount, 4)
+  assert.deepEqual(cpu.supportedOps, ['matmul', 'add'])
 })

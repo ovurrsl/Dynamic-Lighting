@@ -12,12 +12,24 @@ import {
  * discrete GPU or requiring an external `.onnx` file.
  */
 
+export type WebNnDeviceType = 'npu' | 'gpu' | 'cpu'
+
 export type WebNnProbeReason = 'ready' | 'no-api' | 'context-rejected' | 'disabled-device'
 
 export interface WebNnProbeResult {
   readonly available: boolean
   readonly reason: WebNnProbeReason
   readonly detail: string
+}
+
+export interface WebNnDeviceBenchmarkResult {
+  readonly deviceType: WebNnDeviceType
+  readonly available: boolean
+  readonly reason: WebNnProbeReason
+  readonly detail: string
+  readonly latencyMs: number | null
+  readonly iterations: number
+  readonly supportedOps: readonly string[]
 }
 
 export interface MlOperandLike {
@@ -51,6 +63,7 @@ export interface MlContextLike {
     inputs: Record<string, ArrayBufferView>,
     outputs: Record<string, ArrayBufferView>
   ): Promise<{ outputs?: Record<string, Float32Array> } | Record<string, Float32Array>>
+  opSupportLimits?: () => Record<string, unknown>
   destroy?: () => void
 }
 
@@ -298,4 +311,175 @@ export async function createWebNnNpuModel (
     context.destroy?.()
     return null
   }
+}
+
+const BENCHMARK_DEVICES: readonly WebNnDeviceType[] = ['npu', 'gpu', 'cpu']
+const KEY_WEBNN_OPS = ['matmul', 'add', 'conv2d', 'gemm', 'relu', 'softmax', 'averagePool2d'] as const
+
+function extractSupportedOps (context: MlContextLike): readonly string[] {
+  if (typeof context.opSupportLimits !== 'function') return []
+  try {
+    const limits = context.opSupportLimits()
+    if (limits === null || typeof limits !== 'object') return []
+    const present = KEY_WEBNN_OPS.filter((op) => limits[op] !== undefined)
+    return present
+  } catch {
+    return []
+  }
+}
+
+export interface WebNnBenchmarkOptions {
+  readonly devices?: readonly WebNnDeviceType[]
+  readonly iterations?: number
+  readonly navigator?: NavigatorWebNnLike
+  readonly GraphBuilderCtor?: MlGraphBuilderCtorLike
+}
+
+/**
+ * Benchmarks WebNN `npu`, `gpu`, and `cpu` contexts sequentially using the
+ * lightweight 1x6 -> 1x6 scene graph and reports average latency (ms) plus
+ * supported key operators from `context.opSupportLimits()`.
+ */
+export async function benchmarkWebNnDevices (
+  options: WebNnBenchmarkOptions = {}
+): Promise<readonly WebNnDeviceBenchmarkResult[]> {
+  const devices = options.devices ?? BENCHMARK_DEVICES
+  const iterations = Math.max(1, Math.min(50, Math.floor(options.iterations ?? 10)))
+  const nav = options.navigator ?? (globalThis as { navigator?: NavigatorWebNnLike }).navigator
+  const GraphBuilderCtor =
+    options.GraphBuilderCtor ??
+    (globalThis as { MLGraphBuilder?: MlGraphBuilderCtorLike }).MLGraphBuilder
+
+  const createContext = nav?.ml?.createContext
+  if (typeof createContext !== 'function') {
+    return devices.map((deviceType) => ({
+      deviceType,
+      available: false,
+      reason: 'no-api',
+      detail: WEBNN_FLAG_HINT,
+      latencyMs: null,
+      iterations: 0,
+      supportedOps: []
+    }))
+  }
+
+  const results: WebNnDeviceBenchmarkResult[] = []
+  const sampleFeatures = new Float32Array([0.45, 0.62, 0.55, 0.1, 0.25, 0.05])
+
+  for (const deviceType of devices) {
+    let context: MlContextLike | null | undefined
+    try {
+      context = (await createContext.call(nav?.ml, { deviceType })) as MlContextLike | null | undefined
+    } catch (err) {
+      const msg = err instanceof Error && err.message ? err.message : String(err)
+      results.push({
+        deviceType,
+        available: false,
+        reason: 'context-rejected',
+        detail: `WebNN ${deviceType.toUpperCase()} bağlamı reddedildi: ${msg}`,
+        latencyMs: null,
+        iterations: 0,
+        supportedOps: []
+      })
+      continue
+    }
+
+    if (context === null || context === undefined) {
+      results.push({
+        deviceType,
+        available: false,
+        reason: 'disabled-device',
+        detail: `WebNN ${deviceType.toUpperCase()} bağlamı boş döndü.`,
+        latencyMs: null,
+        iterations: 0,
+        supportedOps: []
+      })
+      continue
+    }
+
+    const supportedOps = extractSupportedOps(context)
+    const canDispatch =
+      typeof context.createTensor === 'function' &&
+      typeof context.writeTensor === 'function' &&
+      typeof context.dispatch === 'function' &&
+      typeof context.readTensor === 'function'
+    const canCompute = typeof context.compute === 'function'
+
+    if (typeof GraphBuilderCtor !== 'function' || (!canDispatch && !canCompute)) {
+      context.destroy?.()
+      results.push({
+        deviceType,
+        available: true,
+        reason: 'ready',
+        detail: `Bağlam açıldı, ancak MLGraphBuilder yürütme API'si eksik.`,
+        latencyMs: null,
+        iterations: 0,
+        supportedOps
+      })
+      continue
+    }
+
+    try {
+      const builder = new GraphBuilderCtor(context)
+      const input = builder.input('input', { dataType: 'float32', shape: [1, 6] })
+      const weights = builder.constant({ dataType: 'float32', shape: [6, 6] }, NPU_SCENE_WEIGHTS)
+      const bias = builder.constant({ dataType: 'float32', shape: [1, 6] }, NPU_SCENE_BIAS)
+      const mm = builder.matmul(input, weights)
+      const out = builder.add(mm, bias)
+      const graph = await builder.build({ output: out })
+
+      const inputTensor = canDispatch
+        ? await context.createTensor!({ dataType: 'float32', shape: [1, 6], writable: true })
+        : null
+      const outputTensor = canDispatch
+        ? await context.createTensor!({ dataType: 'float32', shape: [1, 6], readable: true })
+        : null
+
+      const runOnce = async (): Promise<void> => {
+        if (canDispatch && inputTensor !== null && outputTensor !== null) {
+          context!.writeTensor!(inputTensor, sampleFeatures)
+          context!.dispatch!(graph, { input: inputTensor }, { output: outputTensor })
+          await context!.readTensor!(outputTensor)
+          return
+        }
+        const outBuf = new Float32Array(6)
+        await context!.compute!(graph, { input: sampleFeatures }, { output: outBuf })
+      }
+
+      // Warmup
+      await runOnce()
+
+      const t0 = nowMs()
+      for (let i = 0; i < iterations; i++) {
+        await runOnce()
+      }
+      const elapsed = Math.max(0, nowMs() - t0)
+      const avgLatencyMs = elapsed / iterations
+
+      results.push({
+        deviceType,
+        available: true,
+        reason: 'ready',
+        detail: `${iterations} geçiş ortalaması ölçüldü.`,
+        latencyMs: avgLatencyMs,
+        iterations,
+        supportedOps
+      })
+    } catch (err) {
+      const msg = err instanceof Error && err.message ? err.message : String(err)
+      results.push({
+        deviceType,
+        available: false,
+        reason: 'context-rejected',
+        detail: `Graf çalıştırma hatası: ${msg}`,
+        latencyMs: null,
+        iterations: 0,
+        supportedOps
+      })
+    } finally {
+      context.destroy?.()
+    }
+  }
+
+  return results
 }

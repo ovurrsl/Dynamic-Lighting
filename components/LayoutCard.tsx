@@ -28,7 +28,7 @@ import {
   type AdaptiveMode,
   type InferenceBackend
 } from '#lib/content-policy'
-import type { WebNnProbeReason } from '#lib/content-webnn'
+import type { WebNnDeviceBenchmarkResult, WebNnProbeReason } from '#lib/content-webnn'
 import type { SerialWriterStats } from '#lib/engine/serial'
 import { TEMPERATURE_MAX, TEMPERATURE_MIN } from '#lib/engine/adjust'
 import { BORDER_DEFAULTS, BORDER_MODES, type BorderMode } from '#lib/engine/border'
@@ -395,6 +395,24 @@ export function LayoutCard ({
   const [sawWhenRed, setSawWhenRed] = useState<SeenChannel | null>(null)
   const [sawWhenGreen, setSawWhenGreen] = useState<SeenChannel | null>(null)
   const [wizardError, setWizardError] = useState<string | null>(null)
+
+  const [webnnBenchRunning, setWebnnBenchRunning] = useState(false)
+  const [webnnBenchResults, setWebnnBenchResults] = useState<readonly WebNnDeviceBenchmarkResult[] | null>(null)
+
+  const handleRunWebNnBenchmark = useCallback(async () => {
+    setWebnnBenchRunning(true)
+    try {
+      const { benchmarkWebNnDevices } = await import('#lib/content-webnn')
+      const results = await benchmarkWebNnDevices({ iterations: 10 })
+      if (mountedRef.current) {
+        setWebnnBenchResults(results)
+      }
+    } finally {
+      if (mountedRef.current) {
+        setWebnnBenchRunning(false)
+      }
+    }
+  }, [])
 
   useEffect(() => {
     mountedRef.current = true
@@ -1211,9 +1229,37 @@ export function LayoutCard ({
                     </Switch>
                   </div>
 
-                  <p className="font-mono text-xs text-muted tabular-nums" data-testid="npu-diagnostic-readout" role="status">
-                    {`Çıkarım: ${formatInferenceBackendLabel(preview.inferenceBackend)} · ${preview.inferenceLatencyMs !== null ? `${preview.inferenceLatencyMs.toFixed(1)} ms` : '0.0 ms'} · WebNN NPU: ${preview.npuAvailable === true ? 'hazır' : preview.npuAvailable === false ? 'yok' : 'beklemede'}`}
-                  </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-mono text-xs text-muted tabular-nums" data-testid="npu-diagnostic-readout" role="status">
+                      {`Çıkarım: ${formatInferenceBackendLabel(preview.inferenceBackend)} · ${preview.inferenceLatencyMs !== null ? `${preview.inferenceLatencyMs.toFixed(1)} ms` : '0.0 ms'} · WebNN NPU: ${preview.npuAvailable === true ? 'hazır' : preview.npuAvailable === false ? 'yok' : 'beklemede'}`}
+                    </p>
+                    <Button
+                      isDisabled={webnnBenchRunning}
+                      size="sm"
+                      variant="secondary"
+                      onPress={() => { void handleRunWebNnBenchmark() }}
+                    >
+                      {webnnBenchRunning ? 'Ölçülüyor…' : 'NPU / WebNN testi'}
+                    </Button>
+                  </div>
+
+                  {webnnBenchResults !== null && (
+                    <Surface className="flex flex-col gap-1.5 rounded-xl p-3 font-mono text-xs tabular-nums" data-testid="webnn-benchmark-results" variant="secondary">
+                      <span className="text-muted">WebNN donanım tanılaması (10 geçiş ort.)</span>
+                      {webnnBenchResults.map((row) => (
+                        <div key={row.deviceType} className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="uppercase">{row.deviceType}</span>
+                          <span>
+                            {row.available
+                              ? `${row.latencyMs !== null ? `${row.latencyMs.toFixed(2)} ms` : 'hazır'}${row.supportedOps.length > 0 ? ` · ${row.supportedOps.length} op` : ''}`
+                              : row.reason === 'no-api'
+                                ? 'API kapalı'
+                                : 'kullanılamıyor'}
+                          </span>
+                        </div>
+                      ))}
+                    </Surface>
+                  )}
 
                   {preview.npuAvailable === false && preview.npuDetail !== null && (
                     <Alert role="status" status="accent">

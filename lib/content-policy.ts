@@ -1,4 +1,4 @@
-import type { ContentKind } from '#lib/content-class'
+import type { ContentKind, SceneSignals } from '#lib/content-class'
 import type { EngineConfig } from '#lib/engine/config'
 
 /**
@@ -128,4 +128,16 @@ export function recommendedWorkerConcurrency (hardwareConcurrency?: number): num
  */
 export function formatInferenceBackendLabel (backend: InferenceBackend): string {
   return backend === 'heuristic' ? 'sezgisel' : backend
+}
+
+/**
+ * Returns true when a sharp scene cut is detected (above threshold) so the
+ * capture pipeline can bypass slow EMA settling and snap LEDs immediately.
+ */
+export function shouldSnapOnSceneCut (
+  signals: Pick<SceneSignals, 'sceneCutScore'> | null | undefined,
+  threshold = 0.65
+): boolean {
+  const score = signals?.sceneCutScore
+  return typeof score === 'number' && Number.isFinite(score) && score >= threshold
 }

@@ -200,7 +200,8 @@ function decodeOutputSignals (scores: Float32Array, fallback: SceneSignals): Sce
   return {
     subtitleHudScore: clamp01(scores[3] ?? fallback.subtitleHudScore),
     trueLetterboxScore: clamp01(scores[4] ?? fallback.trueLetterboxScore),
-    flashScore: clamp01(scores[5] ?? fallback.flashScore)
+    flashScore: clamp01(scores[5] ?? fallback.flashScore),
+    ...(fallback.sceneCutScore === undefined ? {} : { sceneCutScore: clamp01(fallback.sceneCutScore) })
   }
 }
 

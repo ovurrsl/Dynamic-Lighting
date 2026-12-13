@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
 import { createBrowserCapturePipeline } from '#lib/browser-capture'
+import { analyzeScene } from '#lib/content-class'
 import { probeWebNnNpu } from '#lib/content-onnx'
 import {
   CONTENT_POLICY_PRESETS,
@@ -10,7 +11,8 @@ import {
   formatInferenceBackendLabel,
   recommendedWorkerConcurrency,
   resolveEffectiveContentKind,
-  selectInferenceOrder
+  selectInferenceOrder,
+  shouldSnapOnSceneCut
 } from '#lib/content-policy'
 import { DEFAULT_ENGINE_CONFIG, parseEngineConfig } from '#lib/engine/config'
 
@@ -90,4 +92,16 @@ test('formatInferenceBackendLabel maps heuristic to sezgisel and keeps NPU/WASM 
   assert.equal(formatInferenceBackendLabel('webnn-npu'), 'webnn-npu')
   assert.equal(formatInferenceBackendLabel('wasm'), 'wasm')
   assert.equal(formatInferenceBackendLabel('webgpu'), 'webgpu')
+})
+
+test('analyzeScene and shouldSnapOnSceneCut distinguish slow pans from hard scene cuts', () => {
+  const bright = new Uint8ClampedArray(16 * 12 * 4).fill(240)
+  const slowPan = analyzeScene(bright, 16, 12, 0.85)
+  assert.equal(slowPan.signals.sceneCutScore, 0)
+  assert.equal(shouldSnapOnSceneCut(slowPan.signals), false)
+
+  const hardCut = analyzeScene(bright, 16, 12, 0.05)
+  assert.ok((hardCut.signals.sceneCutScore ?? 0) >= 0.9)
+  assert.equal(shouldSnapOnSceneCut(hardCut.signals), true)
+  assert.equal(shouldSnapOnSceneCut(null), false)
 })

@@ -12,6 +12,8 @@ export interface SceneSignals {
   readonly trueLetterboxScore: number
   /** 0..1 flash/strobe spike score relative to previous frame luma. */
   readonly flashScore: number
+  /** 0..1 hard scene-cut score relative to previous frame luma (distinguishes cuts from slow pans). */
+  readonly sceneCutScore?: number
 }
 
 export interface ContentAnalysis {
@@ -184,8 +186,12 @@ export function analyzeScene (
     }
   }
 
-  const flashScore = prevLuma !== undefined && Number.isFinite(prevLuma)
-    ? clamp01Local(Math.abs(meanLuma - prevLuma) / 0.5)
+  const lumaDelta = prevLuma !== undefined && Number.isFinite(prevLuma)
+    ? Math.abs(meanLuma - prevLuma)
+    : 0
+  const flashScore = clamp01Local(lumaDelta / 0.5)
+  const sceneCutScore = lumaDelta > 0.22
+    ? clamp01Local((lumaDelta - 0.22) / 0.38)
     : 0
 
   const latencyMs = Math.max(0, nowMs() - t0)
@@ -194,7 +200,8 @@ export function analyzeScene (
     signals: {
       subtitleHudScore,
       trueLetterboxScore,
-      flashScore
+      flashScore,
+      sceneCutScore
     },
     latencyMs,
     meanLuma

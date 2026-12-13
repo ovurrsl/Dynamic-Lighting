@@ -395,16 +395,22 @@ async function flushBlackout (expectedGen: number): Promise<void> {
   const s = stages
   s.wirePayload.fill(0)
   encodeAfx(s.wirePayload, s.wire)
-  writer.send(s.wire)
-  await writer.idle()
+  // send() is paced (~7 ms per frame) and usually refuses this frame because
+  // the previous write just finished; the blackout must not be dropped (#48).
+  await writer.sendUrgent(s.wire)
 }
 
 async function start (streamId: string, config?: EngineConfig): Promise<void> {
   const gen = ++captureGeneration
-  if (state === 'running' || state === 'starting' || track !== null || activeStream !== null) {
+  // Only a live capture needs tearing down and blacking out first. A solid
+  // colour session (running, no track) goes straight to capture without a
+  // black flash (#55).
+  if (track !== null || activeStream !== null) {
     clearCaptureResources()
     await flushBlackout(gen)
     if (gen !== captureGeneration) return
+  } else if (state === 'starting') {
+    clearCaptureResources()
   }
 
   muxer.clear(SOLID_PRIORITY)

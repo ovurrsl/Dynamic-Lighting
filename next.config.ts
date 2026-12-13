@@ -12,8 +12,11 @@ const SECURITY_HEADERS = [
   { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' }
 ]
 
+const isStaticExport = process.env.NEXT_OUTPUT_EXPORT === '1'
+
 const nextConfig: NextConfig = {
-  output: 'standalone',
+  output: isStaticExport ? 'export' : 'standalone',
+  ...(isStaticExport ? { images: { unoptimized: true } } : {}),
   poweredByHeader: false,
   experimental: {
     turbopackPluginRuntimeStrategy: 'workerThreads',

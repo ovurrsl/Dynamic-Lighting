@@ -21,7 +21,7 @@ import { LedFrame } from '#components/LedFrame'
 import { LiveScreenVideo } from '#components/LiveScreenVideo'
 import type { CaptureTelemetry } from '#lib/browser-capture'
 import type { BrowserCapabilities } from '#lib/capabilities'
-import { clearStoredConfig, loadStoredConfig, storeConfig } from '#lib/config-store'
+import { loadStoredConfig, storeConfig } from '#lib/config-store'
 import type { ContentKind } from '#lib/content-class'
 import {
   formatInferenceBackendLabel,
@@ -437,8 +437,9 @@ export function LayoutCard ({
     if (externalConfig.version === appliedExternalVersionRef.current) return
     appliedExternalVersionRef.current = externalConfig.version
     dirtyRef.current = true
+    // Draft only: the notice promises nothing reaches the strip before Apply,
+    // so the live config is reported from apply(), not here (#76).
     setDraft(externalConfig.config)
-    report.current?.(externalConfig.config)
     setNotice({ status: 'accent', text: 'Profil yüklendi. Motora göndermek için Uygula.' })
   }, [externalConfig])
 
@@ -557,9 +558,9 @@ export function LayoutCard ({
 
   const reset = useCallback((to: EngineConfig) => {
     dirtyRef.current = true
-    clearStoredConfig()
+    // Draft only (#76): the strip and the stored copy stay as they are until
+    // Apply, which stores the new config over the old one.
     setDraft(to)
-    report.current?.(to)
     setNotice({ status: 'accent', text: 'Varsayılana döndü. Motora göndermek için Uygula.' })
   }, [])
 

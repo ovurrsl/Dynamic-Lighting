@@ -5,6 +5,8 @@ export default tseslint.config(
   {
     ignores: [
       '.next/**',
+      'out/**',
+      '.firebase/**',
       'extension/dist/**',
       'playwright-report/**',
       'test-results/**',

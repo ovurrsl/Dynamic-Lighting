@@ -865,7 +865,10 @@ export function ControlPanel () {
     const next = Array.isArray(value) ? (value[0] ?? 0) : value
     brightnessThrottleRef.current = Date.now()
     if (activeMode === 'solid') {
-      commitSolid(color, next)
+      // While the light is off the slider only stores the value; turning the
+      // power back on applies it (handleTogglePower). Committing here would
+      // switch the strip on (#83).
+      if (isEnabled) commitSolid(color, next)
     } else {
       browserCaptureRef.current?.setBrightness(next)
       ambientRunnerRef.current?.setBrightness(next)
@@ -935,26 +938,35 @@ export function ControlPanel () {
       setAmbientPreviewHex(null)
       setAmbientFps(0)
     }
-    const capture = await ensureBrowserCapture()
+    // A failed chunk load (after a deploy) or a throwing start() must not
+    // leave both capture buttons pending forever (#79).
+    let result: Awaited<ReturnType<BrowserCapture['start']>>
+    try {
+      const capture = await ensureBrowserCapture()
+      if (!mountedRef.current) return
+      capture.setConfig(effectiveConfig)
+      capture.setTargetOutputHz(targetOutputHz)
+      capture.setBrightness(brightness)
+      capture.setEnabled(true)
+      capture.setSolidLinear(null)
+      capture.setBackgroundLinear(backgroundLinear)
+      capture.setSignalTimeoutMs(signalTimeoutMs)
+      capture.setGpuCaptureEnabled(gpuCaptureEnabled)
+      capture.setSceneOptions({
+        subtitleMaskEnabled,
+        smartLetterboxEnabled,
+        flashGuardEnabled
+      })
+      capture.setEffect(ambientEffect === 'off' ? null : ambientEffect, effectParams)
+      result = await capture.start()
+    } catch (error) {
+      if (!mountedRef.current) return
+      setCaptureError(error instanceof Error ? error.message : 'Tarayıcı ekran yakalama başlatılamadı.')
+      return
+    } finally {
+      if (mountedRef.current) setBrowserCaptureStarting(false)
+    }
     if (!mountedRef.current) return
-    capture.setConfig(effectiveConfig)
-    capture.setTargetOutputHz(targetOutputHz)
-    capture.setBrightness(brightness)
-    capture.setEnabled(true)
-    capture.setSolidLinear(null)
-    capture.setBackgroundLinear(backgroundLinear)
-    capture.setSignalTimeoutMs(signalTimeoutMs)
-    capture.setGpuCaptureEnabled(gpuCaptureEnabled)
-    capture.setSceneOptions({
-      subtitleMaskEnabled,
-      smartLetterboxEnabled,
-      flashGuardEnabled
-    })
-    capture.setEffect(ambientEffect === 'off' ? null : ambientEffect, effectParams)
-
-    const result = await capture.start()
-    if (!mountedRef.current) return
-    setBrowserCaptureStarting(false)
 
     if (result.ok) {
       setActiveMode('capture')

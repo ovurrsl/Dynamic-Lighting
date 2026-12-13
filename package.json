@@ -23,8 +23,6 @@
     "agents:sync": "node scripts/agents-sync.mjs",
     "agents:check": "node scripts/agents-sync.mjs --check",
     "audit": "npm audit --omit=dev --audit-level=high",
-    "build:extension": "node --experimental-strip-types scripts/build-extension.mjs",
-    "typecheck:extension": "tsc -p extension --noEmit",
     "test:e2e": "playwright test"
   },
   "dependencies": {

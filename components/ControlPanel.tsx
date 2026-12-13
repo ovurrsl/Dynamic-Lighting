@@ -66,10 +66,14 @@ import {
 import type { EffectParams } from '#lib/engine/effects'
 import type { AudioCaptureController } from '#lib/audio-capture'
 import type { AmbientOutputRunner, BrowserCapture, CaptureTelemetry } from '#lib/browser-capture'
-import type { ColorControlMode, SolidColorCommand } from '#lib/extension/messages'
-import { sendColorCommand, startExtensionCapture, stopEngine } from '#lib/extension-client'
-import { clamp01 } from '#lib/light'
+import { clamp01, type ColorControlMode } from '#lib/light'
 import { buildLedColorsAfxFrame, buildSolidAfxFrame, createDirectSerialLink, type DirectSerialSnapshot } from '#lib/web-serial'
+
+interface SolidColorCommand {
+  mode: ColorControlMode
+  linear?: [number, number, number]
+  brightness?: number
+}
 
 const LocalPresetsCard = dynamic(
   () => import('#components/LocalPresetsCard').then((mod) => mod.LocalPresetsCard),
@@ -112,10 +116,6 @@ function toLinearTuple (color: Color, brightnessPct: number): [number, number, n
   ]
 }
 
-function isExtensionAbsentError (error: string): boolean {
-  return error === 'no-runtime' || /receiving end does not exist|could not establish connection|eklenti yanıt vermedi/i.test(error)
-}
-
 function toPresetId (name: string): string {
   const map: Record<string, string> = {
     ç: 'c', ğ: 'g', ı: 'i', ö: 'o', ş: 's', ü: 'u',
@@ -153,7 +153,7 @@ export function ControlPanel () {
   const [captureStream, setCaptureStream] = useState<MediaStream | null>(null)
   const [captureTelemetry, setCaptureTelemetry] = useState<CaptureTelemetry | null>(null)
   const [screenViewMode, setScreenViewMode] = useState<ScreenPreviewMode>('inset')
-  const [extStarting, setExtStarting] = useState(false)
+  const extStarting = false
   const [captureError, setCaptureError] = useState<string | null>(null)
   const [repickHint, setRepickHint] = useState<string | null>(null)
   const [adaptiveMode, setAdaptiveMode] = useState<AdaptiveMode>('off')
@@ -199,9 +199,7 @@ export function ControlPanel () {
   const browserCaptureRunningRef = useRef(false)
   browserCaptureRunningRef.current = browserCaptureRunning
   const extensionActiveRef = useRef(false)
-  extensionActiveRef.current =
-    deviceStatus?.probe?.available === true &&
-    (deviceStatus.state === 'running' || deviceStatus.state === 'starting')
+  extensionActiveRef.current = false
 
   useEffect(() => {
     mountedRef.current = true
@@ -729,71 +727,49 @@ export function ControlPanel () {
 
   const dispatchColorCommand = useCallback(async (command: SolidColorCommand) => {
     const seq = ++colorSeqRef.current
-    const reply = await sendColorCommand(command)
-    if (!mountedRef.current || seq !== colorSeqRef.current) return
+    const pageRunnerActive =
+      browserCaptureRunningRef.current ||
+      ambientRunnerRef.current !== null ||
+      standaloneActiveRef.current
 
-    if (reply.ok) {
-      if (reply.mode === 'solid') {
-        setColorSyncNote({ tone: 'muted', text: 'Sabit renk eklentiye gönderildi.' })
-      } else if (reply.mode === 'off') {
-        setColorSyncNote({ tone: 'muted', text: 'Aydınlatma eklentide kapatıldı.' })
-      } else {
-        setColorSyncNote({ tone: 'muted', text: 'Ekran yakalama modu etkin.' })
-      }
-      return
-    }
-
-    const reason = reply.error ?? 'eklenti yanıt vermedi'
-    if (isExtensionAbsentError(reason)) {
-      const pageRunnerActive =
-        browserCaptureRunningRef.current ||
-        ambientRunnerRef.current !== null ||
-        standaloneActiveRef.current
-      if (directSerialLink.snapshot().connected) {
-        if (pageRunnerActive) {
-          setColorSyncNote({
-            tone: 'muted',
-            text: command.mode === 'off'
-              ? 'Tarayıcı çıkışı USB üzerinden kapatıldı.'
-              : command.mode === 'solid'
-                ? 'Sabit renk tarayıcı hattından USB’ye gönderildi.'
-                : 'Canlı tarayıcı çıkışı doğrudan USB üzerinden çalışıyor.'
-          })
-          return
-        }
-        const linear: [number, number, number] = command.mode === 'off'
-          ? [0, 0, 0]
-          : (command.linear ?? [0, 0, 0])
-        const frame = buildSolidAfxFrame(config, linear)
-        const sent = command.mode === 'off'
-          ? await directSerialLink.sendUrgentFrame(frame)
-          : directSerialLink.sendFrame(frame)
-        if (!mountedRef.current || seq !== colorSeqRef.current) return
-        setColorSyncNote({
-          tone: sent ? 'muted' : 'danger',
-          text: sent
-            ? (command.mode === 'off' ? 'Aydınlatma USB üzerinden kapatıldı.' : 'Sabit renk doğrudan USB üzerinden gönderildi.')
-            : 'USB portu şu an meşgul, kare atlandı.'
-        })
-        return
-      }
+    if (directSerialLink.snapshot().connected) {
       if (pageRunnerActive) {
         setColorSyncNote({
           tone: 'muted',
-          text: 'Tarayıcı çıkışı yalnızca önizlemede çalışıyor (USB bağlı değil).'
+          text: command.mode === 'off'
+            ? 'Tarayıcı çıkışı USB üzerinden kapatıldı.'
+            : command.mode === 'solid'
+              ? 'Sabit renk tarayıcı hattından USB’ye gönderildi.'
+              : 'Canlı tarayıcı çıkışı doğrudan USB üzerinden çalışıyor.'
         })
         return
       }
+      const linear: [number, number, number] = command.mode === 'off'
+        ? [0, 0, 0]
+        : (command.linear ?? [0, 0, 0])
+      const frame = buildSolidAfxFrame(config, linear)
+      const sent = command.mode === 'off'
+        ? await directSerialLink.sendUrgentFrame(frame)
+        : directSerialLink.sendFrame(frame)
+      if (!mountedRef.current || seq !== colorSeqRef.current) return
       setColorSyncNote({
-        tone: 'muted',
-        text: 'Eklenti veya USB bağlı değil — renk yalnızca önizlemede gösteriliyor.'
+        tone: sent ? 'muted' : 'danger',
+        text: sent
+          ? (command.mode === 'off' ? 'Aydınlatma USB üzerinden kapatıldı.' : 'Sabit renk doğrudan USB üzerinden gönderildi.')
+          : 'USB portu şu an meşgul, kare atlandı.'
       })
       return
     }
-
+    if (pageRunnerActive) {
+      setColorSyncNote({
+        tone: 'muted',
+        text: 'Tarayıcı çıkışı yalnızca önizlemede çalışıyor (USB bağlı değil).'
+      })
+      return
+    }
     setColorSyncNote({
-      tone: 'danger',
-      text: `Eklenti komutu kabul etmedi: ${reason}`
+      tone: 'muted',
+      text: 'USB bağlı değil — renk yalnızca önizlemede gösteriliyor.'
     })
   }, [config, directSerialLink])
 
@@ -880,34 +856,6 @@ export function ControlPanel () {
     }
   }, [activeMode, color, commitSolid, dispatchColorCommand, isEnabled])
 
-  const stopPageOutputsForExtension = useCallback(() => {
-    standaloneActiveRef.current = false
-    if (browserCaptureRunningRef.current) {
-      browserCaptureRef.current?.stop()
-      setBrowserCaptureRunning(false)
-      setBrowserPreviewHex(null)
-      setBrowserCaptureFps(0)
-      setCaptureStream(null)
-      setCaptureTelemetry(null)
-    }
-    captureAudioStartingRef.current = false
-    if (captureAudioRef.current !== null) {
-      void captureAudioRef.current.stop()
-      captureAudioRef.current = null
-    }
-    if (ambientRunnerRef.current !== null) {
-      ambientRunnerRef.current.stop()
-      ambientRunnerRef.current = null
-      appliedStandaloneAudioRef.current = null
-      setAmbientPreviewHex(null)
-      setAmbientFps(0)
-    }
-    setAudioReactiveEnabled(false)
-    setAmbientEffect('off')
-    setActiveMode('capture')
-    setIsEnabled(true)
-  }, [])
-
   const handleToggleBrowserCapture = useCallback(async () => {
     setCaptureError(null)
 
@@ -992,29 +940,7 @@ export function ControlPanel () {
     targetOutputHz
   ])
 
-  const handleStartExtensionCapture = useCallback(async () => {
-    setCaptureError(null)
-    const ownership = canStartCaptureOwner(
-      { pageActive: browserCaptureRunningRef.current, extensionActive: extensionActiveRef.current },
-      'extension'
-    )
-    if (!ownership.ok) {
-      setCaptureError(ownership.message)
-      return
-    }
-    setExtStarting(true)
-    const result = await startExtensionCapture()
-    if (!mountedRef.current) return
-    setExtStarting(false)
-    if (result.ok) {
-      stopPageOutputsForExtension()
-      void dispatchColorCommand({ mode: 'capture', brightness })
-      return
-    }
-    if (!result.cancelled) {
-      setCaptureError(result.error ?? 'Eklenti ekran yakalamayı başlatamadı.')
-    }
-  }, [brightness, dispatchColorCommand, stopPageOutputsForExtension])
+  const handleStartExtensionCapture = useCallback(async () => {}, [])
 
   useEffect(() => {
     try {
@@ -1166,26 +1092,22 @@ export function ControlPanel () {
 
   const effectiveBrightness = isEnabled ? brightness : 0
   const browserNotice = capabilities !== null ? capabilityNotice(capabilities) : null
-  const extensionAvailable = deviceStatus?.probe?.available === true && capabilities?.isTesla !== true
-  const extensionRunning = extensionAvailable && deviceStatus.state === 'running'
-  const extensionActive = extensionAvailable && (deviceStatus.state === 'running' || deviceStatus.state === 'starting')
+  const extensionAvailable = false
+  const extensionRunning = false
+  const extensionActive = false
   standaloneActiveRef.current = !browserCaptureRunning && (ambientEffect !== 'off' || audioReactiveEnabled)
   const standaloneActive = standaloneActiveRef.current
   const livePreviewHex = browserCaptureRunning
     ? browserPreviewHex
-    : (standaloneActive
-        ? ambientPreviewHex
-        : (extensionRunning ? (deviceStatus.stats?.preview ?? null) : null))
+    : (standaloneActive ? ambientPreviewHex : null)
   const liveSourceLabel = browserCaptureRunning
     ? 'Tarayıcı yakalama'
     : (standaloneActive
         ? (audioReactiveEnabled && ambientEffect === 'off' ? 'Ses tepkisi' : 'Ortam efekti')
-        : (extensionRunning ? 'Eklenti yakalama' : null))
+        : null)
   const liveFps = browserCaptureRunning
     ? browserCaptureFps
-    : (standaloneActive
-        ? ambientFps
-        : (extensionRunning ? (deviceStatus.stats?.outputFps ?? 0) : 0))
+    : (standaloneActive ? ambientFps : 0)
 
   // What would go on the wire. Shown because it is the fastest way to see that
   // the linear decode is doing something: a mid sRGB value lands far lower in
@@ -1355,7 +1277,7 @@ export function ControlPanel () {
     captureError,
     onToggleBrowserCapture: () => { void handleToggleBrowserCapture() },
     onStartExtensionCapture: () => { void handleStartExtensionCapture() },
-    onStopExtension: () => { void stopEngine() }
+    onStopExtension: () => {}
   }
 
   return (
@@ -1563,10 +1485,6 @@ export function ControlPanel () {
                   await directSerialLink.sendUrgentFrame(buildSolidAfxFrame(config, [0, 0, 0]))
                 }
                 await directSerialLink.disconnect()
-              }}
-              onExtensionCaptureStarted={() => {
-                stopPageOutputsForExtension()
-                void dispatchColorCommand({ mode: 'capture', brightness })
               }}
               onFirmwareFlashingChange={(flashing) => {
                 firmwareFlashingRef.current = flashing

@@ -72,8 +72,7 @@ import { COLOR_ORDERS, deriveColorOrder, type ColorOrder, type SeenChannel } fro
 import { SAMPLE_MODES, type SampleMode } from '#lib/engine/sample'
 import type { SmoothingMode } from '#lib/engine/smooth'
 import type { CropRect, LedRect } from '#lib/engine/types'
-import type { ColorControlMode } from '#lib/extension/messages'
-import { fetchConfig, saveConfig } from '#lib/extension-client'
+import type { ColorControlMode } from '#lib/light'
 import { frameAspect, wireOrderColor } from '#lib/preview'
 
 /**
@@ -152,10 +151,6 @@ interface Resolved {
 interface Notice {
   status: 'accent' | 'success' | 'warning' | 'danger'
   text: string
-}
-
-function isExtensionAbsentError (error: string): boolean {
-  return error === 'no-runtime' || /receiving end does not exist/i.test(error)
 }
 
 function cloneKeystone (source: Keystone = NO_KEYSTONE): Keystone {
@@ -431,7 +426,6 @@ export function LayoutCard ({
    * HTML and the client's first paint disagree.
    */
   useEffect(() => {
-    let cancelled = false
     const stored = loadStoredConfig()
     if (stored.source === 'stored') {
       setDraft(stored.config)
@@ -442,12 +436,6 @@ export function LayoutCard ({
         text: `Kayıtlı yapılandırma okunamadı: ${stored.problem}`
       })
     }
-    void fetchConfig().then((live) => {
-      if (cancelled || live === null || dirtyRef.current) return
-      setDraft(live)
-      report.current?.(live)
-    })
-    return () => { cancelled = true }
   }, [])
 
   useEffect(() => {
@@ -546,32 +534,13 @@ export function LayoutCard ({
     if (!resolved.ok) return
     const config = resolved.value.config
     setSaving(true)
-    void saveConfig(config).then((error) => {
-      if (!mountedRef.current) return
-      setSaving(false)
-
-      if (error === null) {
-        const failure = storeConfig(config)
-        report.current?.(config)
-        dirtyRef.current = false
-        setNotice(failure === null
-          ? { status: 'success', text: 'Uygulandı ve kaydedildi.' }
-          : { status: 'warning', text: `Motora gönderildi, ama bu tarayıcıya kaydedilemedi: ${failure}` })
-        return
-      }
-
-      if (isExtensionAbsentError(error)) {
-        const failure = storeConfig(config)
-        report.current?.(config)
-        dirtyRef.current = false
-        setNotice(failure === null
-          ? { status: 'accent', text: 'Eklenti bağlı değil; yapılandırma yalnızca bu tarayıcıya kaydedildi.' }
-          : { status: 'danger', text: `Eklenti bağlı değil ve tarayıcıya kaydedilemedi: ${failure}` })
-        return
-      }
-
-      setNotice({ status: 'danger', text: `Eklenti kabul etmedi: ${error}` })
-    })
+    const failure = storeConfig(config)
+    report.current?.(config)
+    dirtyRef.current = false
+    setSaving(false)
+    setNotice(failure === null
+      ? { status: 'success', text: 'Uygulandı ve tarayıcıya kaydedildi.' }
+      : { status: 'warning', text: `Uygulandı, ama tarayıcıya kaydedilemedi: ${failure}` })
   }, [resolved])
 
   const reset = useCallback((to: EngineConfig) => {

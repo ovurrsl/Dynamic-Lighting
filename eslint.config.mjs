@@ -7,7 +7,6 @@ export default tseslint.config(
       '.next/**',
       'out/**',
       '.firebase/**',
-      'extension/dist/**',
       'playwright-report/**',
       'test-results/**',
       'node_modules/**',
@@ -17,8 +16,7 @@ export default tseslint.config(
       '.agents/**',
       '.cursor/**',
       '.grok/**',
-      'agents/**',
-      'extension/src/webcodecs.d.ts'
+      'agents/**'
     ]
   },
   js.configs.recommended,

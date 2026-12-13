@@ -5,7 +5,7 @@ import { Button, Chip, Label, Surface, Switch, Typography } from '@heroui/react'
 import type { DeviceStatusSnapshot } from '#components/DeviceCard'
 import { ThemeSelector } from '#components/ThemeSelector'
 import type { BrowserCapabilities } from '#lib/capabilities'
-import type { ColorControlMode } from '#lib/extension/messages'
+import type { ColorControlMode } from '#lib/light'
 import type { DirectSerialSnapshot } from '#lib/web-serial'
 
 /**
@@ -58,65 +58,10 @@ function StatusBadge ({
     )
   }
 
-  if (deviceStatus === null || deviceStatus.probe === null) {
-    if (directSerial.connected) {
-      return (
-        <Chip color="success" size="sm" variant="soft">
-          <Chip.Label>{`USB Bağlı · ${directSerial.portLabel ?? 'Arduino'}`}</Chip.Label>
-        </Chip>
-      )
-    }
-    return (
-      <Chip size="sm" variant="soft">
-        <Chip.Label>Eklenti aranıyor…</Chip.Label>
-      </Chip>
-    )
-  }
-
-  if (!deviceStatus.probe.available) {
-    if (directSerial.connected) {
-      return (
-        <Chip color="success" size="sm" variant="soft">
-          <Chip.Label>{`USB Bağlı · ${directSerial.portLabel ?? 'Arduino'}`}</Chip.Label>
-        </Chip>
-      )
-    }
-    return (
-      <Chip color="warning" size="sm" variant="soft">
-        <Chip.Label>Eklenti bağlı değil</Chip.Label>
-      </Chip>
-    )
-  }
-
-  if (deviceStatus.state === 'error') {
-    return (
-      <Chip color="danger" size="sm" variant="soft">
-        <Chip.Label>Motor hatası</Chip.Label>
-      </Chip>
-    )
-  }
-
-  if (deviceStatus.state === 'starting') {
-    return (
-      <Chip color="accent" size="sm" variant="soft">
-        <Chip.Label>Yakalama başlıyor</Chip.Label>
-      </Chip>
-    )
-  }
-
   if (activeMode === 'solid') {
     return (
       <Chip color="accent" size="sm" variant="soft">
         <Chip.Label>Sabit renk etkin</Chip.Label>
-      </Chip>
-    )
-  }
-
-  if (deviceStatus.state === 'running') {
-    const fps = deviceStatus.stats !== null ? ` · ${deviceStatus.stats.outputFps.toFixed(0)} fps` : ''
-    return (
-      <Chip color="success" size="sm" variant="soft">
-        <Chip.Label>{`Eklenti yakalama${fps}`}</Chip.Label>
       </Chip>
     )
   }
@@ -131,7 +76,7 @@ function StatusBadge ({
 
   return (
     <Chip color="default" size="sm" variant="soft">
-      <Chip.Label>Eklenti hazır · Beklemede</Chip.Label>
+      <Chip.Label>{deviceStatus?.state === 'error' ? 'Motor hatası' : 'Web hazır · Beklemede'}</Chip.Label>
     </Chip>
   )
 }
@@ -163,9 +108,7 @@ export function PanelHero ({
 }) {
   const touchSized = capabilities?.isTouchPreferred === true
   const hideCaptureButton = capabilities !== null && !capabilities.displayMedia && !browserCaptureRunning
-  const extensionActive =
-    deviceStatus?.probe?.available === true &&
-    (deviceStatus.state === 'running' || deviceStatus.state === 'starting')
+  const extensionActive = false
   return (
     <header>
       <Surface

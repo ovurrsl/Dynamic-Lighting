@@ -32,17 +32,14 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 - `agents/rules/api.md`
 - `agents/rules/design.md`
 - `agents/rules/engine.md`
-- `agents/rules/extension.md`
 
 ## Skills
 - `agents/skills/a11y-debugging/SKILL.md`
 - `agents/skills/ambiflux-review/SKILL.md`
 - `agents/skills/chrome-devtools/SKILL.md`
-- `agents/skills/chrome-extensions/SKILL.md`
 - `agents/skills/debug-optimize-lcp/SKILL.md`
 - `agents/skills/design-hero/SKILL.md`
 - `agents/skills/engine/SKILL.md`
-- `agents/skills/extension-build/SKILL.md`
 - `agents/skills/find-skills/SKILL.md`
 - `agents/skills/firmware/SKILL.md`
 - `agents/skills/heroui-react/SKILL.md`

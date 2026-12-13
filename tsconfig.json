@@ -36,7 +36,6 @@
     "out",
     ".firebase",
     "firmware",
-    "AmbiFluxNanoR4LampArray",
-    "extension"
+    "AmbiFluxNanoR4LampArray"
   ]
 }

@@ -10,6 +10,8 @@
  * source of its luminance pumping. Decode first, average second, never encode.
  */
 
+export type ColorControlMode = 'capture' | 'solid' | 'off'
+
 export interface Rgb {
   r: number
   g: number
